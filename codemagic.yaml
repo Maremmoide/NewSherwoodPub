@@ -1,0 +1,36 @@
+workflows:
+  ios-build:
+    name: iOS Debug Build
+    max_build_duration: 30
+    instance_type: mac_mini_m1
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Set up provisioning profiles settings
+        script: |
+          # Questo comando forza Xcode a non cercare una firma ufficiale di distribuzione, ideale per i test iniziali
+          xcode-project use-profiles --none
+      - name: Get Flutter packages
+        script: |
+          flutter packages pub get
+      - name: Analizza il codice (flutter analyze)
+        script: |
+          # Blocca la build su errori/warning del linter invece di scoprirli solo a mano.
+          # Nota: se questo step comincia a fallire, quasi certamente segnala problemi
+          # già presenti nel codice prima di questa modifica alla CI, non causati da essa.
+          flutter analyze
+      - name: Esegui i test
+        script: |
+          flutter test
+      - name: Install CocoaPods
+        script: |
+          find . -name "Podfile" -execdir pod install \;
+      - name: Build Flutter iOS
+        script: |
+          # Compila l'app in modalità debug senza richiedere codesign stringente
+          flutter build ios --debug --no-codesign
+    artifacts:
+      - build/ios/iphoneos/*.app
+      - build/ios/ipa/*.ipa

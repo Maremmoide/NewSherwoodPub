@@ -1,0 +1,128 @@
+rules_version = '2';
+
+// ATTENZIONE — LEGGI PRIMA DI FARE DEPLOY
+//
+// Questo file NON esisteva nel repository: significa che le regole di
+// sicurezza del progetto Firebase "sherwood-pub-4917f" oggi vivono SOLO
+// nella Console Firebase, senza storico, senza review, senza legame col
+// codice. Chiunque abbia accesso alla Console può cambiarle senza che
+// resti traccia in git.
+//
+// Questo file è un PUNTO DI PARTENZA basato esclusivamente su ciò che ho
+// visto nel codice Flutter (collection usate, ruoli in login_screen.dart,
+// chi chiama cosa). Prima di eseguire `firebase deploy --only firestore:rules`:
+//
+//   1. Confrontalo con le regole ATTUALMENTE attive in Console
+//      (Firestore Database > Regole) — se oggi sono permissive
+//      (es. "allow read, write: if true/request.auth != null" su tutto),
+//      questo file è comunque più restrittivo: testalo bene prima.
+//   2. Prova ogni flusso (login admin/cucina/cameriere, presa comande,
+//      pagamento, gestione menu/fornitori/acquisti) contro l'emulatore
+//      locale (`firebase emulators:start --only firestore`) o su un
+//      progetto di staging, NON direttamente in produzione.
+//   3. Il modello "users/{uid} — nessuna scrittura dal client" presuppone
+//      che gli account e il campo "role" li crei tu a mano da Console.
+//      Se in realtà esiste un flusso di self-signup che non ho visto,
+//      queste regole lo bloccherebbero.
+//
+// Con Firestore, tutto ciò che non è esplicitamente permesso è negato di
+// default — la regola "catch-all" in fondo è ridondante ma esplicita.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function autenticato() {
+      return request.auth != null;
+    }
+
+    // Ruolo dell'utente loggato, letto dal suo doc in "users".
+    function ruolo() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isAdmin() {
+      return autenticato() && ruolo() == 'admin';
+    }
+
+    // Oggi l'app non limita le singole collection per ruolo (admin, cucina
+    // e cameriere/sala condividono le stesse operazioni di sala/cucina) —
+    // la UI instrada le viste, ma qui "staff" resta il minimo indispensabile:
+    // devi essere autenticato E avere un profilo in "users".
+    function staff() {
+      return autenticato() && ruolo() in ['admin', 'cucina', 'cameriere', 'sala'];
+    }
+
+    // --- users: un utente legge SOLO il proprio profilo/ruolo.
+    // Nessuna scrittura dal client: account creati da Firebase Console. ---
+    match /users/{uid} {
+      allow read: if autenticato() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // --- Operatività quotidiana di sala/cucina: condivisa da tutto lo staff. ---
+    match /ordini/{tavolo} {
+      allow read, write: if staff();
+    }
+
+    match /tavoli/{id} {
+      allow read, write: if staff();
+    }
+
+    match /prenotazioni/{id} {
+      allow read, write: if staff();
+    }
+
+    match /errori_stampa/{id} {
+      allow read, write: if staff();
+    }
+
+    // --- Catalogo (menu/categorie/prodotti): letto da tutti (serve per
+    // ordinare), modificabile solo da admin. ---
+    match /menu/{id} {
+      allow read: if staff();
+      allow write: if isAdmin();
+    }
+
+    match /categorie/{id} {
+      allow read: if staff();
+      allow write: if isAdmin();
+    }
+
+    match /prodotti/{id} {
+      allow read: if staff();
+      allow write: if isAdmin();
+    }
+
+    // --- Dati gestionali/economici: solo admin. ---
+    match /fornitori/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    match /acquisti/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    // vendite: creata quando un cameriere chiude/incassa un tavolo
+    // (OrderService.processaPagamento, chiamato da ordini_screen.dart —
+    // non è una schermata admin-only), quindi il "create" resta a staff().
+    // Lettura/modifica/cancellazione successiva riservata ad admin
+    // (le usa solo StatisticheScreen, raggiungibile solo da AdminScreen).
+    match /vendite/{id} {
+      allow read: if isAdmin();
+      allow create: if staff();
+      allow update, delete: if isAdmin();
+    }
+
+    // --- Impostazioni app (es. IP stampanti): lette da tutti (servono per
+    // stampare), modificabili solo da admin. ---
+    match /impostazioni/{id} {
+      allow read: if staff();
+      allow write: if isAdmin();
+    }
+
+    // Tutto il resto: nessun accesso di default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

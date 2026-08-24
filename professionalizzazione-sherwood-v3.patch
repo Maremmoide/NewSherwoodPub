@@ -1,0 +1,2055 @@
+diff --git a/.gitignore b/.gitignore
+index 3820a95..017838a 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -33,6 +33,11 @@ migrate_working_dir/
+ /build/
+ /coverage/
+ 
++# Dump di debug locali (es. output di `flutter analyze > analysis.txt`):
++# non vanno versionati, sono scratch temporaneo di sessioni di lavoro.
++analysis.txt
++all_errors.txt
++
+ # Symbolication related
+ app.*.symbols
+ 
+diff --git a/codemagic.yaml b/codemagic.yaml
+index fc87c26..b6c3104 100644
+--- a/codemagic.yaml
++++ b/codemagic.yaml
+@@ -15,6 +15,15 @@ workflows:
+       - name: Get Flutter packages
+         script: |
+           flutter packages pub get
++      - name: Analizza il codice (flutter analyze)
++        script: |
++          # Blocca la build su errori/warning del linter invece di scoprirli solo a mano.
++          # Nota: se questo step comincia a fallire, quasi certamente segnala problemi
++          # già presenti nel codice prima di questa modifica alla CI, non causati da essa.
++          flutter analyze
++      - name: Esegui i test
++        script: |
++          flutter test
+       - name: Install CocoaPods
+         script: |
+           find . -name "Podfile" -execdir pod install \;
+diff --git a/firebase.json b/firebase.json
+index 2112f74..3f2cf4c 100644
+--- a/firebase.json
++++ b/firebase.json
+@@ -1,4 +1,8 @@
+ {
++  "firestore": {
++    "rules": "firestore.rules",
++    "indexes": "firestore.indexes.json"
++  },
+   "flutter": {
+     "platforms": {
+       "android": {
+diff --git a/firestore.indexes.json b/firestore.indexes.json
+new file mode 100644
+index 0000000..415027e
+--- /dev/null
++++ b/firestore.indexes.json
+@@ -0,0 +1,4 @@
++{
++  "indexes": [],
++  "fieldOverrides": []
++}
+diff --git a/firestore.rules b/firestore.rules
+new file mode 100644
+index 0000000..bc7add2
+--- /dev/null
++++ b/firestore.rules
+@@ -0,0 +1,128 @@
++rules_version = '2';
++
++// ATTENZIONE — LEGGI PRIMA DI FARE DEPLOY
++//
++// Questo file NON esisteva nel repository: significa che le regole di
++// sicurezza del progetto Firebase "sherwood-pub-4917f" oggi vivono SOLO
++// nella Console Firebase, senza storico, senza review, senza legame col
++// codice. Chiunque abbia accesso alla Console può cambiarle senza che
++// resti traccia in git.
++//
++// Questo file è un PUNTO DI PARTENZA basato esclusivamente su ciò che ho
++// visto nel codice Flutter (collection usate, ruoli in login_screen.dart,
++// chi chiama cosa). Prima di eseguire `firebase deploy --only firestore:rules`:
++//
++//   1. Confrontalo con le regole ATTUALMENTE attive in Console
++//      (Firestore Database > Regole) — se oggi sono permissive
++//      (es. "allow read, write: if true/request.auth != null" su tutto),
++//      questo file è comunque più restrittivo: testalo bene prima.
++//   2. Prova ogni flusso (login admin/cucina/cameriere, presa comande,
++//      pagamento, gestione menu/fornitori/acquisti) contro l'emulatore
++//      locale (`firebase emulators:start --only firestore`) o su un
++//      progetto di staging, NON direttamente in produzione.
++//   3. Il modello "users/{uid} — nessuna scrittura dal client" presuppone
++//      che gli account e il campo "role" li crei tu a mano da Console.
++//      Se in realtà esiste un flusso di self-signup che non ho visto,
++//      queste regole lo bloccherebbero.
++//
++// Con Firestore, tutto ciò che non è esplicitamente permesso è negato di
++// default — la regola "catch-all" in fondo è ridondante ma esplicita.
++
++service cloud.firestore {
++  match /databases/{database}/documents {
++
++    function autenticato() {
++      return request.auth != null;
++    }
++
++    // Ruolo dell'utente loggato, letto dal suo doc in "users".
++    function ruolo() {
++      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
++    }
++
++    function isAdmin() {
++      return autenticato() && ruolo() == 'admin';
++    }
++
++    // Oggi l'app non limita le singole collection per ruolo (admin, cucina
++    // e cameriere/sala condividono le stesse operazioni di sala/cucina) —
++    // la UI instrada le viste, ma qui "staff" resta il minimo indispensabile:
++    // devi essere autenticato E avere un profilo in "users".
++    function staff() {
++      return autenticato() && ruolo() in ['admin', 'cucina', 'cameriere', 'sala'];
++    }
++
++    // --- users: un utente legge SOLO il proprio profilo/ruolo.
++    // Nessuna scrittura dal client: account creati da Firebase Console. ---
++    match /users/{uid} {
++      allow read: if autenticato() && request.auth.uid == uid;
++      allow write: if false;
++    }
++
++    // --- Operatività quotidiana di sala/cucina: condivisa da tutto lo staff. ---
++    match /ordini/{tavolo} {
++      allow read, write: if staff();
++    }
++
++    match /tavoli/{id} {
++      allow read, write: if staff();
++    }
++
++    match /prenotazioni/{id} {
++      allow read, write: if staff();
++    }
++
++    match /errori_stampa/{id} {
++      allow read, write: if staff();
++    }
++
++    // --- Catalogo (menu/categorie/prodotti): letto da tutti (serve per
++    // ordinare), modificabile solo da admin. ---
++    match /menu/{id} {
++      allow read: if staff();
++      allow write: if isAdmin();
++    }
++
++    match /categorie/{id} {
++      allow read: if staff();
++      allow write: if isAdmin();
++    }
++
++    match /prodotti/{id} {
++      allow read: if staff();
++      allow write: if isAdmin();
++    }
++
++    // --- Dati gestionali/economici: solo admin. ---
++    match /fornitori/{id} {
++      allow read, write: if isAdmin();
++    }
++
++    match /acquisti/{id} {
++      allow read, write: if isAdmin();
++    }
++
++    // vendite: creata quando un cameriere chiude/incassa un tavolo
++    // (OrderService.processaPagamento, chiamato da ordini_screen.dart —
++    // non è una schermata admin-only), quindi il "create" resta a staff().
++    // Lettura/modifica/cancellazione successiva riservata ad admin
++    // (le usa solo StatisticheScreen, raggiungibile solo da AdminScreen).
++    match /vendite/{id} {
++      allow read: if isAdmin();
++      allow create: if staff();
++      allow update, delete: if isAdmin();
++    }
++
++    // --- Impostazioni app (es. IP stampanti): lette da tutti (servono per
++    // stampare), modificabili solo da admin. ---
++    match /impostazioni/{id} {
++      allow read: if staff();
++      allow write: if isAdmin();
++    }
++
++    // Tutto il resto: nessun accesso di default.
++    match /{document=**} {
++      allow read, write: if false;
++    }
++  }
++}
+diff --git a/lib/core/app_theme.dart b/lib/core/app_theme.dart
+new file mode 100644
+index 0000000..5713bfc
+--- /dev/null
++++ b/lib/core/app_theme.dart
+@@ -0,0 +1,73 @@
++import 'package:flutter/material.dart';
++
++/// Sistema di temi centralizzato dell'app, basato sui colori REALI del brand
++/// Sherwood Pub — estratti per frequenza pixel da assets/icon/app_icon.png e
++/// assets/icon/sherwood_pub.png, non inventati.
++///
++/// Prima i colori erano sparsi come `Colors.green.shade700`, `Colors.red`,
++/// `Color(0xFF1E1E1E)` ecc. in decine di screen diversi, e il tema
++/// chiaro/scuro in main.dart usava due generazioni diverse dell'API
++/// Material (chiaro: `primarySwatch`, vecchio stile Material 2 — scuro:
++/// `ColorScheme.fromSeed` + `useMaterial3`). Qui sono unificati sotto
++/// un'unica ColorScheme Material 3 generata dallo stesso seed, così chiaro e
++/// scuro restano coerenti tra loro invece di essere due temi indipendenti
++/// tarati a mano.
++class AppTheme {
++  AppTheme._();
++
++  /// Verde principale del logo (il cerchio dietro alla "S").
++  static const Color brandGreen = Color(0xFF0F4003);
++
++  /// Marrone/terracotta del sottotitolo "Pub - Grottammare" nel logo.
++  static const Color brandBrown = Color(0xFF804823);
++
++  static ThemeData light() => _base(
++        ColorScheme.fromSeed(
++          seedColor: brandGreen,
++          brightness: Brightness.light,
++        ).copyWith(secondary: brandBrown, onSecondary: Colors.white),
++      );
++
++  static ThemeData dark() => _base(
++        ColorScheme.fromSeed(
++          seedColor: brandGreen,
++          brightness: Brightness.dark,
++        ).copyWith(secondary: brandBrown, onSecondary: Colors.white),
++      );
++
++  static ThemeData _base(ColorScheme scheme) {
++    return ThemeData(
++      useMaterial3: true,
++      colorScheme: scheme,
++      scaffoldBackgroundColor: scheme.surface,
++      appBarTheme: const AppBarTheme(
++        backgroundColor: brandGreen,
++        foregroundColor: Colors.white,
++        centerTitle: true,
++        elevation: 0,
++      ),
++      cardTheme: CardThemeData(
++        elevation: 1,
++        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
++      ),
++      dialogTheme: DialogThemeData(
++        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
++      ),
++      elevatedButtonTheme: ElevatedButtonThemeData(
++        style: ElevatedButton.styleFrom(
++          backgroundColor: brandGreen,
++          foregroundColor: Colors.white,
++          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
++          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
++        ),
++      ),
++      inputDecorationTheme: InputDecorationTheme(
++        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
++        focusedBorder: OutlineInputBorder(
++          borderRadius: BorderRadius.circular(10),
++          borderSide: const BorderSide(color: brandGreen, width: 2),
++        ),
++      ),
++    );
++  }
++}
+diff --git a/lib/core/constants.dart b/lib/core/constants.dart
+index 585fe13..423d7cd 100644
+--- a/lib/core/constants.dart
++++ b/lib/core/constants.dart
+@@ -17,6 +17,9 @@ class AppConstants {
+   static const String colAcquisti = 'acquisti';
+   static const String colErroriStampa = 'errori_stampa';
+   static const String colUsers = 'users';
++  static const String colImpostazioni = 'impostazioni';
++  static const String colTavoli = 'tavoli';
++  static const String colPrenotazioni = 'prenotazioni';
+ 
+   // UI Config
+   static const double borderRadius = 12.0;
+diff --git a/lib/main.dart b/lib/main.dart
+index f9906f8..3fae855 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -11,6 +11,7 @@ import 'package:firebase_auth/firebase_auth.dart';
+ import 'package:cloud_firestore/cloud_firestore.dart';
+ import 'package:flutter_localizations/flutter_localizations.dart';
+ import 'core/constants.dart';
++import 'core/app_theme.dart';
+ import 'services/notification_service.dart';
+ import 'widgets/printer_error_banner.dart';
+ 
+@@ -51,41 +52,10 @@ class MyApp extends StatelessWidget {
+       title: 'Sherwood Pub',
+       debugShowCheckedModeBanner: false,
+ 
+-      // 1. TEMA CHIARO (Default)
+-      theme: ThemeData(
+-        brightness: Brightness.light,
+-        primarySwatch: Colors.green,
+-        scaffoldBackgroundColor: Colors.white,
+-        appBarTheme: const AppBarTheme(
+-          backgroundColor: Colors.green,
+-          foregroundColor: Colors.white,
+-        ),
+-      ),
+-
+-      // 2. TEMA SCURO
+-      darkTheme: ThemeData(
+-        useMaterial3: true,
+-        colorScheme: ColorScheme.fromSeed(
+-          seedColor: Colors.green,
+-          brightness: Brightness.dark,
+-          surface: const Color(0xFF1E1E1E), // Colore per Card e Dialog
+-        ),
+-        scaffoldBackgroundColor: const Color(0xFF121212),
+-        appBarTheme: const AppBarTheme(
+-          backgroundColor: Colors.black,
+-          foregroundColor: Colors.white,
+-          centerTitle: true,
+-        ),
+-        cardTheme: const CardThemeData(
+-          color: Color(0xFF1E1E1E),
+-          elevation: 2,
+-        ),
+-        dialogTheme: const DialogThemeData(
+-          backgroundColor: Color(0xFF1E1E1E),
+-          titleTextStyle: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
+-          contentTextStyle: TextStyle(color: Colors.white70),
+-        ),
+-      ),
++      // Tema unificato (chiaro/scuro), basato sui colori reali del brand.
++      // Vedi lib/core/app_theme.dart per i dettagli.
++      theme: AppTheme.light(),
++      darkTheme: AppTheme.dark(),
+ 
+       // 3. LOGICA DI SCELTA TEMA
+       themeMode: ThemeMode.system,
+diff --git a/lib/repositories/ordine_repository.dart b/lib/repositories/ordine_repository.dart
+deleted file mode 100644
+index e918a91..0000000
+--- a/lib/repositories/ordine_repository.dart
++++ /dev/null
+@@ -1,34 +0,0 @@
+-import 'package:cloud_firestore/cloud_firestore.dart';
+-import '../models/ordine.dart';
+-import '../core/constants.dart';
+-
+-class OrdineRepository {
+-  final CollectionReference _collection = FirebaseFirestore.instance.collection(AppConstants.colOrdini);
+-
+-  Stream<Ordine?> streamOrdine(String tavolo) {
+-    return _collection.doc(tavolo).snapshots().map((doc) {
+-      if (!doc.exists) return null;
+-      return Ordine.fromFirestore(doc);
+-    });
+-  }
+-
+-  Stream<List<Ordine>> streamOrdiniAttivi() {
+-    return _collection.snapshots().map((snapshot) {
+-      return snapshot.docs.map((doc) => Ordine.fromFirestore(doc)).toList();
+-    });
+-  }
+-
+-  Future<void> updateOrdine(Ordine ordine) async {
+-    await _collection.doc(ordine.tavolo).set(ordine.toMap());
+-  }
+-
+-  Future<void> deleteOrdine(String tavolo) async {
+-    await _collection.doc(tavolo).delete();
+-  }
+-
+-  Future<Ordine?> getOrdine(String tavolo) async {
+-    final doc = await _collection.doc(tavolo).get();
+-    if (!doc.exists) return null;
+-    return Ordine.fromFirestore(doc);
+-  }
+-}
+diff --git a/lib/screens/admin_screen.dart b/lib/screens/admin_screen.dart
+index 9ee262c..fb0f757 100644
+--- a/lib/screens/admin_screen.dart
++++ b/lib/screens/admin_screen.dart
+@@ -11,6 +11,7 @@ import 'gestione_acquisti_screen.dart';
+ import 'gestione_tavoli_screen.dart';
+ import 'statistiche_screen.dart';
+ import 'gestione_magazzino_screen.dart';
++import 'impostazioni_stampanti_screen.dart';
+ import '../core/constants.dart';
+ 
+ class AdminScreen extends StatelessWidget {
+@@ -18,15 +19,19 @@ class AdminScreen extends StatelessWidget {
+ 
+   @override
+   Widget build(BuildContext context) {
++    // FIX: le emoji dentro le stringhe ("📦 Magazzino Scorte") sono state
++    // sostituite con vere icone Material — più coerente col resto dell'app
++    // e non dipende dal font emoji del dispositivo.
+     final List<Map<String, dynamic>> menu = [
+-      {"titolo": "Gestione Prodotti", "screen": const GestioneProdottiScreen()},
+-      {"titolo": "Gestione Menù", "screen": const GestioneMenuScreen()},
+-      {"titolo": "Gestione Categorie", "screen": const GestioneCategorieScreen()},
+-      {"titolo": "Gestione Fornitori", "screen": const GestioneFornitoriScreen()},
+-      {"titolo": "Gestione Acquisti", "screen": const GestioneAcquistiScreen()},
+-      {"titolo": "Gestione Tavoli e Prenotazioni", "screen": const GestioneTavoliScreen()},
+-      {"titolo": "📦 Magazzino Scorte", "screen": const GestioneMagazzinoScreen()},
+-      {"titolo": "Statistiche", "screen": const StatisticheScreen()},
++      {"titolo": "Gestione Prodotti", "icona": Icons.inventory_2_outlined, "screen": const GestioneProdottiScreen()},
++      {"titolo": "Gestione Menù", "icona": Icons.restaurant_menu, "screen": const GestioneMenuScreen()},
++      {"titolo": "Gestione Categorie", "icona": Icons.category_outlined, "screen": const GestioneCategorieScreen()},
++      {"titolo": "Gestione Fornitori", "icona": Icons.local_shipping_outlined, "screen": const GestioneFornitoriScreen()},
++      {"titolo": "Gestione Acquisti", "icona": Icons.shopping_cart_outlined, "screen": const GestioneAcquistiScreen()},
++      {"titolo": "Gestione Tavoli e Prenotazioni", "icona": Icons.event_seat_outlined, "screen": const GestioneTavoliScreen()},
++      {"titolo": "Magazzino Scorte", "icona": Icons.inventory_outlined, "screen": const GestioneMagazzinoScreen()},
++      {"titolo": "Statistiche", "icona": Icons.bar_chart, "screen": const StatisticheScreen()},
++      {"titolo": "Impostazioni Stampanti", "icona": Icons.print_outlined, "screen": const ImpostazioniStampantiScreen()},
+     ];
+ 
+     return Scaffold(
+@@ -40,69 +45,46 @@ class AdminScreen extends StatelessWidget {
+           ),
+         ],
+       ),
+-      body: Padding(
++      body: ListView.separated(
+         padding: const EdgeInsets.all(16),
+-        child: ListView.separated(
+-          itemCount: menu.length,
+-          separatorBuilder: (_, _) => const SizedBox(height: 12),
+-          itemBuilder: (context, index) {
+-            final item = menu[index];
++        itemCount: menu.length,
++        separatorBuilder: (_, _) => const SizedBox(height: 10),
++        itemBuilder: (context, index) {
++          final item = menu[index];
+ 
+-            if (item["titolo"] == "📦 Magazzino Scorte") {
+-              return StreamBuilder<QuerySnapshot>(
+-                stream: FirebaseFirestore.instance.collection(AppConstants.colProdotti).snapshots(),
+-                builder: (context, snapshot) {
+-                  bool isLowOnStock = false;
+-                  if (snapshot.hasData) {
+-                    isLowOnStock = snapshot.data!.docs.any((p) {
+-                      final data = p.data() as Map<String, dynamic>;
+-                      final double stock = (data['stock'] as num?)?.toDouble() ?? 0.0;
+-                      final double soglia = (data['sogliaMinima'] as num?)?.toDouble() ?? 2.0;
+-                      return stock <= soglia;
+-                    });
+-                  }
++          // Stessa identica logica di prima (soglia minima per prodotto),
++          // solo la resa visiva dell'avviso è cambiata.
++          if (item["titolo"] == "Magazzino Scorte") {
++            return StreamBuilder<QuerySnapshot>(
++              stream: FirebaseFirestore.instance.collection(AppConstants.colProdotti).snapshots(),
++              builder: (context, snapshot) {
++                bool isLowOnStock = false;
++                if (snapshot.hasData) {
++                  isLowOnStock = snapshot.data!.docs.any((p) {
++                    final data = p.data() as Map<String, dynamic>;
++                    final double stock = (data['stock'] as num?)?.toDouble() ?? 0.0;
++                    final double soglia = (data['sogliaMinima'] as num?)?.toDouble() ?? 2.0;
++                    return stock <= soglia;
++                  });
++                }
+ 
+-                  final alertStyle = ElevatedButton.styleFrom(
+-                    backgroundColor: Theme.of(context).colorScheme.errorContainer,
+-                    foregroundColor: Theme.of(context).colorScheme.onErrorContainer,
+-                    minimumSize: const Size(double.infinity, 55),
+-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+-                  );
+-
+-                  final defaultStyle = ElevatedButton.styleFrom(
+-                    minimumSize: const Size(double.infinity, 55),
+-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+-                  );
+-
+-                  return ElevatedButton(
+-                    style: isLowOnStock ? alertStyle : defaultStyle,
+-                    onPressed: () {
+-                      Navigator.push(
+-                        context,
+-                        MaterialPageRoute<void>(builder: (_) => item["screen"] as Widget),
+-                      );
+-                    },
+-                    child: Text(item["titolo"] as String, style: const TextStyle(fontSize: 16)),
+-                  );
+-                },
+-              );
+-            }
+-
+-            return ElevatedButton(
+-              style: ElevatedButton.styleFrom(
+-                minimumSize: const Size(double.infinity, 55),
+-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+-              ),
+-              onPressed: () {
+-                Navigator.push(
+-                  context,
+-                  MaterialPageRoute<void>(builder: (_) => item["screen"] as Widget),
++                return _MenuTile(
++                  titolo: item["titolo"] as String,
++                  icona: item["icona"] as IconData,
++                  screen: item["screen"] as Widget,
++                  evidenziato: isLowOnStock,
++                  sottotitolo: isLowOnStock ? "Scorte sotto la soglia minima" : null,
+                 );
+               },
+-              child: Text(item["titolo"] as String, style: const TextStyle(fontSize: 16)),
+             );
+-          },
+-        ),
++          }
++
++          return _MenuTile(
++            titolo: item["titolo"] as String,
++            icona: item["icona"] as IconData,
++            screen: item["screen"] as Widget,
++          );
++        },
+       ),
+     );
+   }
+@@ -135,3 +117,54 @@ class AdminScreen extends StatelessWidget {
+     );
+   }
+ }
++
++/// Voce del menu Admin: icona in un cerchio colorato, titolo, sottotitolo
++/// opzionale (usato per l'avviso scorte basse) e freccia di navigazione.
++class _MenuTile extends StatelessWidget {
++  final String titolo;
++  final IconData icona;
++  final Widget screen;
++  final bool evidenziato;
++  final String? sottotitolo;
++
++  const _MenuTile({
++    required this.titolo,
++    required this.icona,
++    required this.screen,
++    this.evidenziato = false,
++    this.sottotitolo,
++  });
++
++  @override
++  Widget build(BuildContext context) {
++    final scheme = Theme.of(context).colorScheme;
++    final Color iconBg = evidenziato ? scheme.errorContainer : scheme.primaryContainer;
++    final Color iconFg = evidenziato ? scheme.onErrorContainer : scheme.onPrimaryContainer;
++
++    return Card(
++      margin: EdgeInsets.zero,
++      child: ListTile(
++        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
++        leading: CircleAvatar(
++          backgroundColor: iconBg,
++          foregroundColor: iconFg,
++          child: Icon(icona),
++        ),
++        title: Text(titolo, style: const TextStyle(fontWeight: FontWeight.w600)),
++        subtitle: sottotitolo != null
++            ? Text(
++                sottotitolo!,
++                style: TextStyle(color: scheme.error, fontWeight: FontWeight.w500),
++              )
++            : null,
++        trailing: const Icon(Icons.chevron_right),
++        onTap: () {
++          Navigator.push(
++            context,
++            MaterialPageRoute<void>(builder: (_) => screen),
++          );
++        },
++      ),
++    );
++  }
++}
+diff --git a/lib/screens/gestione_acquisti_screen.dart b/lib/screens/gestione_acquisti_screen.dart
+index d0057d4..c642eba 100644
+--- a/lib/screens/gestione_acquisti_screen.dart
++++ b/lib/screens/gestione_acquisti_screen.dart
+@@ -327,8 +327,15 @@ class _DialogCaricoMerciState extends State<_DialogCaricoMerci> {
+       await batch.commit();
+       if (mounted) Navigator.pop(context);
+     } catch (e) {
+-      debugPrint("Errore salvataggio: $e");
+       setState(() => isSaving = false);
++      // FIX: prima l'errore spariva in un debugPrint — l'utente vedeva solo
++      // lo spinner fermarsi, senza sapere se il carico fosse stato salvato
++      // o no (rilevante, dato che tocca anche lo stock).
++      if (mounted) {
++        ScaffoldMessenger.of(context).showSnackBar(
++          SnackBar(content: Text("Impossibile salvare il carico: $e"), backgroundColor: Colors.red),
++        );
++      }
+     }
+   }
+ }
+diff --git a/lib/screens/gestione_categorie_screen.dart b/lib/screens/gestione_categorie_screen.dart
+index 7a0bd96..14e9d6c 100644
+--- a/lib/screens/gestione_categorie_screen.dart
++++ b/lib/screens/gestione_categorie_screen.dart
+@@ -1,5 +1,6 @@
+ import 'package:flutter/material.dart';
+ import 'package:cloud_firestore/cloud_firestore.dart';
++import '../core/constants.dart';
+ 
+ class GestioneCategorieScreen extends StatelessWidget {
+   const GestioneCategorieScreen({super.key});
+@@ -7,7 +8,7 @@ class GestioneCategorieScreen extends StatelessWidget {
+   @override
+   Widget build(BuildContext context) {
+     // Ordiniamo subito per posizione
+-    final categorieRef = FirebaseFirestore.instance.collection("categorie").orderBy("posizione");
++    final categorieRef = FirebaseFirestore.instance.collection(AppConstants.colCategorie).orderBy("posizione");
+ 
+     return Scaffold(
+       appBar: AppBar(title: const Text("Gestione Categorie")),
+@@ -129,7 +130,7 @@ class _CategoriaEditDialogState extends State<CategoriaEditDialog> {
+     if (_nomeController.text.trim().isEmpty) return;
+ 
+     setState(() => _isSaving = true);
+-    final ref = FirebaseFirestore.instance.collection("categorie");
++    final ref = FirebaseFirestore.instance.collection(AppConstants.colCategorie);
+ 
+     try {
+       if (widget.doc == null) {
+@@ -159,6 +160,14 @@ class _CategoriaEditDialogState extends State<CategoriaEditDialog> {
+       });
+     } catch (e) {
+       setState(() => _isSaving = false);
++      // FIX: prima l'errore veniva ingoiato in silenzio, l'utente vedeva solo
++      // il dialog tornare cliccabile senza sapere perché il salvataggio non
++      // era andato a buon fine.
++      if (mounted) {
++        ScaffoldMessenger.of(context).showSnackBar(
++          SnackBar(content: Text("Impossibile salvare la categoria: $e"), backgroundColor: Colors.red),
++        );
++      }
+     }
+   }
+ 
+diff --git a/lib/screens/gestione_fornitori_screen.dart b/lib/screens/gestione_fornitori_screen.dart
+index f2ff151..c0ffcdd 100644
+--- a/lib/screens/gestione_fornitori_screen.dart
++++ b/lib/screens/gestione_fornitori_screen.dart
+@@ -1,5 +1,6 @@
+ import 'package:flutter/material.dart';
+ import 'package:cloud_firestore/cloud_firestore.dart';
++import '../core/constants.dart';
+ 
+ class GestioneFornitoriScreen extends StatefulWidget {
+   const GestioneFornitoriScreen({super.key});
+@@ -30,7 +31,7 @@ class _GestioneFornitoriScreenState extends State<GestioneFornitoriScreen> {
+ 
+   @override
+   Widget build(BuildContext context) {
+-    final fornitoriRef = FirebaseFirestore.instance.collection("fornitori");
++    final fornitoriRef = FirebaseFirestore.instance.collection(AppConstants.colFornitori);
+ 
+     return Scaffold(
+       appBar: AppBar(
+diff --git a/lib/screens/gestione_magazzino_screen.dart b/lib/screens/gestione_magazzino_screen.dart
+index 603c2c9..91ee94b 100644
+--- a/lib/screens/gestione_magazzino_screen.dart
++++ b/lib/screens/gestione_magazzino_screen.dart
+@@ -1,5 +1,6 @@
+ import 'package:flutter/material.dart';
+ import 'package:cloud_firestore/cloud_firestore.dart';
++import '../core/constants.dart';
+ 
+ class GestioneMagazzinoScreen extends StatefulWidget {
+   const GestioneMagazzinoScreen({super.key});
+@@ -53,7 +54,7 @@ class _GestioneMagazzinoScreenState extends State<GestioneMagazzinoScreen> {
+               double? nuovoStock = double.tryParse(controller.text.replaceAll(',', '.'));
+               if (nuovoStock != null) {
+                 await FirebaseFirestore.instance
+-                    .collection("prodotti")
++                    .collection(AppConstants.colProdotti)
+                     .doc(docId)
+                     .update({"stock": nuovoStock});
+                 if (context.mounted) Navigator.pop(context);
+@@ -68,7 +69,7 @@ class _GestioneMagazzinoScreenState extends State<GestioneMagazzinoScreen> {
+ 
+   @override
+   Widget build(BuildContext context) {
+-    final prodottiRef = FirebaseFirestore.instance.collection("prodotti");
++    final prodottiRef = FirebaseFirestore.instance.collection(AppConstants.colProdotti);
+ 
+     return Scaffold(
+       appBar: AppBar(
+diff --git a/lib/screens/gestione_menu_screen.dart b/lib/screens/gestione_menu_screen.dart
+index 79543bb..e26c74f 100644
+--- a/lib/screens/gestione_menu_screen.dart
++++ b/lib/screens/gestione_menu_screen.dart
+@@ -1,5 +1,6 @@
+ import 'package:flutter/material.dart';
+ import 'package:cloud_firestore/cloud_firestore.dart';
++import '../core/constants.dart';
+ 
+ class GestioneMenuScreen extends StatefulWidget {
+   const GestioneMenuScreen({super.key});
+@@ -25,10 +26,10 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
+   Future<void> _ricalcolaTuttiICosti() async {
+     final scaffoldMessenger = ScaffoldMessenger.of(context);
+     try {
+-      final prodottiSnap = await FirebaseFirestore.instance.collection("prodotti").get();
++      final prodottiSnap = await FirebaseFirestore.instance.collection(AppConstants.colProdotti).get();
+       final Map<String, Map<String, dynamic>> prodottiMap = {for (var doc in prodottiSnap.docs) doc.id: doc.data()};
+ 
+-      final menuSnap = await FirebaseFirestore.instance.collection("menu").get();
++      final menuSnap = await FirebaseFirestore.instance.collection(AppConstants.colMenu).get();
+       final WriteBatch batch = FirebaseFirestore.instance.batch();
+ 
+       for (var piattoDoc in menuSnap.docs) {
+@@ -71,7 +72,7 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
+     final scaffoldMessenger = ScaffoldMessenger.of(context);
+     try {
+       // 1. Mappiamo tutte le categorie (ID -> Tipologia)
+-      final catSnap = await FirebaseFirestore.instance.collection("categorie").get();
++      final catSnap = await FirebaseFirestore.instance.collection(AppConstants.colCategorie).get();
+       final Map<String, String> tipologieMap = {};
+ 
+       for (var doc in catSnap.docs) {
+@@ -80,7 +81,7 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
+       }
+ 
+       // 2. Passiamo in rassegna tutto il menù
+-      final menuSnap = await FirebaseFirestore.instance.collection("menu").get();
++      final menuSnap = await FirebaseFirestore.instance.collection(AppConstants.colMenu).get();
+       WriteBatch batch = FirebaseFirestore.instance.batch();
+       int contatore = 0;
+ 
+@@ -105,8 +106,8 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
+ 
+   @override
+   Widget build(BuildContext context) {
+-    final menuRef = FirebaseFirestore.instance.collection("menu");
+-    final categorieRef = FirebaseFirestore.instance.collection("categorie");
++    final menuRef = FirebaseFirestore.instance.collection(AppConstants.colMenu);
++    final categorieRef = FirebaseFirestore.instance.collection(AppConstants.colCategorie);
+ 
+     return Scaffold(
+       appBar: AppBar(
+@@ -231,7 +232,7 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
+               trailing: Row(
+                 mainAxisSize: MainAxisSize.min,
+                 children: [
+-                  IconButton(icon: const Icon(Icons.edit), onPressed: () => _openPiattoDialog(context, FirebaseFirestore.instance.collection("categorie"), menuRef, piatto: p)),
++                  IconButton(icon: const Icon(Icons.edit), onPressed: () => _openPiattoDialog(context, FirebaseFirestore.instance.collection(AppConstants.colCategorie), menuRef, piatto: p)),
+                   IconButton(
+                     icon: const Icon(Icons.delete, color: Colors.red),
+                     onPressed: () => _confermaEliminazionePiatto(context, p), 
+@@ -420,7 +421,7 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
+   }
+ 
+   Widget _dialogIngrediente(BuildContext context) {
+-    final prodottiRef = FirebaseFirestore.instance.collection("prodotti");
++    final prodottiRef = FirebaseFirestore.instance.collection(AppConstants.colProdotti);
+     String search = "";
+ 
+     return StatefulBuilder(
+diff --git a/lib/screens/gestione_tavoli_screen.dart b/lib/screens/gestione_tavoli_screen.dart
+index 5fa55c3..29db891 100644
+--- a/lib/screens/gestione_tavoli_screen.dart
++++ b/lib/screens/gestione_tavoli_screen.dart
+@@ -12,8 +12,8 @@ class GestioneTavoliScreen extends StatefulWidget {
+ }
+ 
+ class _GestioneTavoliScreenState extends State<GestioneTavoliScreen> {
+-  final CollectionReference tavoliRef = FirebaseFirestore.instance.collection("tavoli");
+-  final CollectionReference prenotazioniRef = FirebaseFirestore.instance.collection("prenotazioni");
++  final CollectionReference tavoliRef = FirebaseFirestore.instance.collection(AppConstants.colTavoli);
++  final CollectionReference prenotazioniRef = FirebaseFirestore.instance.collection(AppConstants.colPrenotazioni);
+   final CollectionReference ordiniRef = FirebaseFirestore.instance.collection(AppConstants.colOrdini);
+ 
+   List<QueryDocumentSnapshot> tavoli = [];
+diff --git a/lib/screens/impostazioni_stampanti_screen.dart b/lib/screens/impostazioni_stampanti_screen.dart
+new file mode 100644
+index 0000000..4c15d7b
+--- /dev/null
++++ b/lib/screens/impostazioni_stampanti_screen.dart
+@@ -0,0 +1,149 @@
++import 'package:flutter/material.dart';
++import '../services/settings_service.dart';
++
++class ImpostazioniStampantiScreen extends StatefulWidget {
++  const ImpostazioniStampantiScreen({super.key});
++
++  @override
++  State<ImpostazioniStampantiScreen> createState() => _ImpostazioniStampantiScreenState();
++}
++
++class _ImpostazioniStampantiScreenState extends State<ImpostazioniStampantiScreen> {
++  final _formKey = GlobalKey<FormState>();
++  final TextEditingController _ipCucinaController = TextEditingController();
++  final TextEditingController _ipBarController = TextEditingController();
++
++  bool _loading = true;
++  bool _saving = false;
++
++  @override
++  void initState() {
++    super.initState();
++    _caricaValoriAttuali();
++  }
++
++  Future<void> _caricaValoriAttuali() async {
++    final impostazioni = await SettingsService.caricaImpostazioniStampanti();
++    if (!mounted) return;
++    setState(() {
++      _ipCucinaController.text = impostazioni['ipCucina'] ?? '';
++      _ipBarController.text = impostazioni['ipBar'] ?? '';
++      _loading = false;
++    });
++  }
++
++  @override
++  void dispose() {
++    _ipCucinaController.dispose();
++    _ipBarController.dispose();
++    super.dispose();
++  }
++
++  String? _validaIp(String? value) {
++    final v = (value ?? '').trim();
++    if (v.isEmpty) return "Campo obbligatorio";
++
++    final regex = RegExp(r'^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$');
++    final match = regex.firstMatch(v);
++    if (match == null) return "Formato non valido (es. 192.168.1.200)";
++
++    for (int i = 1; i <= 4; i++) {
++      final ottetto = int.tryParse(match.group(i)!) ?? -1;
++      if (ottetto < 0 || ottetto > 255) return "Ogni numero deve essere tra 0 e 255";
++    }
++    return null;
++  }
++
++  Future<void> _salva() async {
++    if (!(_formKey.currentState?.validate() ?? false)) return;
++
++    setState(() => _saving = true);
++    try {
++      await SettingsService.salvaImpostazioniStampanti(
++        ipCucina: _ipCucinaController.text,
++        ipBar: _ipBarController.text,
++      );
++      if (mounted) {
++        ScaffoldMessenger.of(context).showSnackBar(
++          const SnackBar(content: Text("Impostazioni salvate."), backgroundColor: Colors.green),
++        );
++      }
++    } catch (e) {
++      if (mounted) {
++        ScaffoldMessenger.of(context).showSnackBar(
++          SnackBar(content: Text("Errore durante il salvataggio: $e"), backgroundColor: Colors.red),
++        );
++      }
++    } finally {
++      if (mounted) setState(() => _saving = false);
++    }
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    return Scaffold(
++      appBar: AppBar(title: const Text("Impostazioni Stampanti")),
++      body: _loading
++          ? const Center(child: CircularProgressIndicator())
++          : SafeArea(
++              child: Padding(
++                padding: const EdgeInsets.all(16),
++                child: Form(
++                  key: _formKey,
++                  child: ListView(
++                    children: [
++                      const Text(
++                        "Indirizzo IP di rete delle due stampanti termiche. Va cambiato solo "
++                        "se sostituisci una stampante o cambi router: di solito l'IP attuale si "
++                        "trova stampando lo scontrino di configurazione direttamente dalla "
++                        "stampante (di solito tenendo premuto il tasto FEED all'accensione).",
++                        style: TextStyle(color: Colors.grey),
++                      ),
++                      const SizedBox(height: 24),
++                      TextFormField(
++                        controller: _ipCucinaController,
++                        decoration: const InputDecoration(
++                          labelText: "IP Stampante Cucina",
++                          hintText: "192.168.1.200",
++                          prefixIcon: Icon(Icons.restaurant),
++                          border: OutlineInputBorder(),
++                        ),
++                        validator: _validaIp,
++                      ),
++                      const SizedBox(height: 20),
++                      TextFormField(
++                        controller: _ipBarController,
++                        decoration: const InputDecoration(
++                          labelText: "IP Stampante Bar",
++                          hintText: "192.168.1.222",
++                          prefixIcon: Icon(Icons.local_bar),
++                          border: OutlineInputBorder(),
++                        ),
++                        validator: _validaIp,
++                      ),
++                      const SizedBox(height: 32),
++                      SizedBox(
++                        width: double.infinity,
++                        child: ElevatedButton.icon(
++                          icon: _saving
++                              ? const SizedBox(
++                                  width: 18,
++                                  height: 18,
++                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
++                                )
++                              : const Icon(Icons.save),
++                          label: Text(_saving ? "Salvataggio..." : "Salva"),
++                          style: ElevatedButton.styleFrom(
++                            minimumSize: const Size(double.infinity, 50),
++                          ),
++                          onPressed: _saving ? null : _salva,
++                        ),
++                      ),
++                    ],
++                  ),
++                ),
++              ),
++            ),
++    );
++  }
++}
+diff --git a/lib/screens/login_screen.dart b/lib/screens/login_screen.dart
+index 7e0430d..6ed75c3 100644
+--- a/lib/screens/login_screen.dart
++++ b/lib/screens/login_screen.dart
+@@ -18,7 +18,14 @@ class _LoginScreenState extends State<LoginScreen> {
+   final TextEditingController emailController = TextEditingController();
+   final TextEditingController passwordController = TextEditingController();
+   bool loading = false;
++  bool _passwordVisibile = false;
+ 
++  @override
++  void dispose() {
++    emailController.dispose();
++    passwordController.dispose();
++    super.dispose();
++  }
+ 
+   Future<void> login() async {
+     if (emailController.text.isEmpty || passwordController.text.isEmpty) {
+@@ -75,13 +82,40 @@ class _LoginScreenState extends State<LoginScreen> {
+       );
+ 
+     } on FirebaseAuthException catch (e) {
+-      String messaggio = "Errore durante l'accesso";
++      // FIX: prima solo 2 codici avevano un messaggio dedicato, tutto il
++      // resto (rete assente, troppi tentativi, email malformata...) mostrava
++      // il messaggio generico "Errore durante l'accesso" senza dettaglio.
++      String messaggio = "Errore durante l'accesso. Riprova.";
+       if (e.code == 'user-not-found') messaggio = "Utente non trovato";
+-      if (e.code == 'wrong-password') messaggio = "Password errata";
++      if (e.code == 'wrong-password' || e.code == 'invalid-credential') {
++        messaggio = "Email o password errati";
++      }
++      if (e.code == 'invalid-email') messaggio = "Indirizzo email non valido";
++      if (e.code == 'network-request-failed') {
++        messaggio = "Errore di rete: controlla la connessione";
++      }
++      if (e.code == 'too-many-requests') {
++        messaggio = "Troppi tentativi falliti, riprova tra qualche minuto";
++      }
+ 
+-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(messaggio)));
++      if (mounted) {
++        ScaffoldMessenger.of(context)
++            .showSnackBar(SnackBar(content: Text(messaggio), backgroundColor: Colors.red));
++      }
+     } catch (e) {
+-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
++      // FIX: prima mostrava e.toString() grezzo (es. "Exception: Profilo
++      // utente non trovato nel database.") direttamente all'utente — utile
++      // solo per chi legge codice. Se il testo arriva da un'eccezione
++      // "nostra" (già scritta in italiano leggibile) lo ripuliamo dal
++      // prefisso "Exception: ", altrimenti mostriamo un messaggio generico.
++      final grezzo = e.toString();
++      final testo = grezzo.startsWith('Exception: ')
++          ? grezzo.replaceFirst('Exception: ', '')
++          : "Errore imprevisto durante l'accesso. Riprova.";
++      if (mounted) {
++        ScaffoldMessenger.of(context)
++            .showSnackBar(SnackBar(content: Text(testo), backgroundColor: Colors.red));
++      }
+     } finally {
+       if (mounted) setState(() => loading = false);
+     }
+@@ -90,34 +124,76 @@ class _LoginScreenState extends State<LoginScreen> {
+   @override
+   Widget build(BuildContext context) {
+     return Scaffold(
+-      appBar: AppBar(title: const Text('Login')),
+-      body: Padding(
+-        padding: const EdgeInsets.all(16),
+-        child: Column(
+-          mainAxisAlignment: MainAxisAlignment.center,
+-          children: [
+-            TextField(
+-              controller: emailController,
+-              decoration: const InputDecoration(labelText: 'Email'),
+-              keyboardType: TextInputType.emailAddress,
+-              textInputAction: TextInputAction.next,
+-            ),
+-            const SizedBox(height: 12),
+-            TextField(
+-              controller: passwordController,
+-              decoration: const InputDecoration(labelText: 'Password'),
+-              obscureText: true,
+-              textInputAction: TextInputAction.done,
+-              onSubmitted: (_) => login(),
+-            ),
+-            const SizedBox(height: 24),
+-            loading
+-                ? const CircularProgressIndicator()
+-                : ElevatedButton(
+-              onPressed: login,
+-              child: const Text('Accedi'),
++      body: SafeArea(
++        child: Center(
++          child: SingleChildScrollView(
++            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
++            child: ConstrainedBox(
++              constraints: const BoxConstraints(maxWidth: 380),
++              child: Column(
++                mainAxisAlignment: MainAxisAlignment.center,
++                children: [
++                  Image.asset('assets/icon/app_icon.png', width: 96, height: 96),
++                  const SizedBox(height: 16),
++                  Image.asset('assets/icon/sherwood_pub.png', height: 40),
++                  const SizedBox(height: 40),
++                  Card(
++                    child: Padding(
++                      padding: const EdgeInsets.all(24),
++                      child: Column(
++                        children: [
++                          TextField(
++                            controller: emailController,
++                            decoration: const InputDecoration(
++                              labelText: 'Email',
++                              prefixIcon: Icon(Icons.email_outlined),
++                            ),
++                            keyboardType: TextInputType.emailAddress,
++                            textInputAction: TextInputAction.next,
++                            enabled: !loading,
++                          ),
++                          const SizedBox(height: 16),
++                          TextField(
++                            controller: passwordController,
++                            decoration: InputDecoration(
++                              labelText: 'Password',
++                              prefixIcon: const Icon(Icons.lock_outline),
++                              suffixIcon: IconButton(
++                                icon: Icon(_passwordVisibile
++                                    ? Icons.visibility_off_outlined
++                                    : Icons.visibility_outlined),
++                                onPressed: () =>
++                                    setState(() => _passwordVisibile = !_passwordVisibile),
++                              ),
++                            ),
++                            obscureText: !_passwordVisibile,
++                            textInputAction: TextInputAction.done,
++                            enabled: !loading,
++                            onSubmitted: (_) => login(),
++                          ),
++                          const SizedBox(height: 24),
++                          SizedBox(
++                            width: double.infinity,
++                            child: ElevatedButton(
++                              onPressed: loading ? null : login,
++                              child: loading
++                                  ? const SizedBox(
++                                      width: 22,
++                                      height: 22,
++                                      child: CircularProgressIndicator(
++                                          strokeWidth: 2, color: Colors.white),
++                                    )
++                                  : const Text('Accedi', style: TextStyle(fontSize: 16)),
++                            ),
++                          ),
++                        ],
++                      ),
++                    ),
++                  ),
++                ],
++              ),
+             ),
+-          ],
++          ),
+         ),
+       ),
+     );
+diff --git a/lib/screens/ordini_screen.dart b/lib/screens/ordini_screen.dart
+index 7d6286c..30ffb0e 100644
+--- a/lib/screens/ordini_screen.dart
++++ b/lib/screens/ordini_screen.dart
+@@ -464,6 +464,7 @@ class _OrdiniScreenState extends State<OrdiniScreen> {
+             "nome": item.nome,
+             "prezzo": item.prezzo,
+             "tipologia": item.tipologia,
++            "categoria": item.categoria,
+             "ingredienti": ingredientiReset,
+             "indexModifica": index,
+             "stato": item.stato, 
+diff --git a/lib/screens/personalizza_piatto_dialog.dart b/lib/screens/personalizza_piatto_dialog.dart
+index c35f613..d5db038 100644
+--- a/lib/screens/personalizza_piatto_dialog.dart
++++ b/lib/screens/personalizza_piatto_dialog.dart
+@@ -1,5 +1,6 @@
+ import 'package:flutter/material.dart';
+ import 'package:cloud_firestore/cloud_firestore.dart';
++import '../core/constants.dart';
+ 
+ class PersonalizzaPiattoDialog extends StatefulWidget {
+   final String tavoloNumero;
+@@ -45,7 +46,7 @@ class _PersonalizzaPiattoDialogState extends State<PersonalizzaPiattoDialog> {
+     final int? indexModifica = widget.piatto["indexModifica"] as int?;
+ 
+     final ordiniRef = FirebaseFirestore.instance
+-        .collection("ordini")
++        .collection(AppConstants.colOrdini)
+         .doc(widget.tavoloNumero.toString());
+ 
+     // Creazione lista note dalle modifiche attuali
+@@ -67,6 +68,7 @@ class _PersonalizzaPiattoDialogState extends State<PersonalizzaPiattoDialog> {
+       "note": noteList,
+       "stato": "In attesa",
+       "tipologia": widget.piatto["tipologia"] ?? "food",
++      "categoria": widget.piatto["categoria"] ?? "N/A",
+     };
+ 
+     try {
+@@ -111,6 +113,13 @@ class _PersonalizzaPiattoDialogState extends State<PersonalizzaPiattoDialog> {
+       if (mounted) Navigator.pop(context);
+     } catch (e) {
+       debugPrint("Errore nel salvataggio ordine: $e");
++      // FIX: prima l'errore veniva solo loggato in debug e l'utente vedeva
++      // il dialog restare lì senza alcuna spiegazione del perché.
++      if (mounted) {
++        ScaffoldMessenger.of(context).showSnackBar(
++          SnackBar(content: Text("Impossibile salvare l'ordine: $e"), backgroundColor: Colors.red),
++        );
++      }
+     }
+   }
+ 
+@@ -140,7 +149,7 @@ class _PersonalizzaPiattoDialogState extends State<PersonalizzaPiattoDialog> {
+                 Expanded(
+                   child: StreamBuilder<QuerySnapshot>(
+                     stream: FirebaseFirestore.instance
+-                        .collection("prodotti")
++                        .collection(AppConstants.colProdotti)
+                         .where("tipologia", isEqualTo: "food")
+                         .snapshots(),
+                     builder: (context, snap) {
+diff --git a/lib/screens/piatti_screen.dart b/lib/screens/piatti_screen.dart
+index 2a2f04b..e777df2 100644
+--- a/lib/screens/piatti_screen.dart
++++ b/lib/screens/piatti_screen.dart
+@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
+ import 'package:cloud_firestore/cloud_firestore.dart';
+ import 'package:flutter/services.dart';
+ import 'personalizza_piatto_dialog.dart';
++import '../core/constants.dart';
+ 
+ class PiattiScreen extends StatefulWidget {
+   final String tavoloNumero;
+@@ -38,7 +39,7 @@ class _PiattiScreenState extends State<PiattiScreen> {
+   Future<void> _loadCategoryInfo() async {
+     try {
+       final categoriaFuture = await FirebaseFirestore.instance
+-          .collection("categorie")
++          .collection(AppConstants.colCategorie)
+           .where("nome", isEqualTo: widget.categoriaNome)
+           .limit(1)
+           .get();
+@@ -80,11 +81,11 @@ class _PiattiScreenState extends State<PiattiScreen> {
+     if (_loadingCat) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+ 
+     final piattiRef = FirebaseFirestore.instance
+-        .collection("menu")
++        .collection(AppConstants.colMenu)
+         .where("categoriaNome", isEqualTo: widget.categoriaNome)
+         .orderBy("posizione");
+ 
+-    final ordineRef = FirebaseFirestore.instance.collection("ordini").doc(widget.tavoloNumero);
++    final ordineRef = FirebaseFirestore.instance.collection(AppConstants.colOrdini).doc(widget.tavoloNumero);
+ 
+     return Scaffold(
+       appBar: AppBar(
+@@ -232,6 +233,7 @@ class _PiattiScreenState extends State<PiattiScreen> {
+           "nome": nome,
+           "prezzo": prezzo,
+           "tipologia": tipologia,
++          "categoria": widget.categoriaNome,
+           "ingredienti": ingredienti.map((e) => (e as Map)["nome"].toString()).toList(),
+         },
+       ),
+@@ -240,39 +242,64 @@ class _PiattiScreenState extends State<PiattiScreen> {
+ 
+   Future<void> _aggiungiOrdineBase(String nome, double prezzo, String tipologia, {List<String> note = const <String>[]}) async {
+     HapticFeedback.vibrate();
+-    final ref = FirebaseFirestore.instance.collection("ordini").doc(widget.tavoloNumero);
+-    final snap = await ref.get();
+-    if (!snap.exists) {
+-      await ref.set({"tavolo": widget.tavoloNumero, "stato": "bozza", "batch": 1, "timestamp": FieldValue.serverTimestamp(), "items": <Map<String, dynamic>>[]});
+-    }
+-    final data = (await ref.get()).data()!;
+-    final items = List<Map<String, dynamic>>.from((data["items"] as Iterable?) ?? []);
+-    final normalizedNotes = [...note]..sort();
+-    final index = items.indexWhere((i) => i["nome"] == nome && i["stato"] == "In attesa" && (List<String>.from((i["note"] as Iterable?) ?? [])..sort()).join('|') == normalizedNotes.join('|'));
+-    if (index != -1) {
+-      items[index]["qty"] = (items[index]["qty"] as int? ?? 1) + 1;
+-    } else {
+-      items.add({"nome": nome, "qty": 1, "prezzo": prezzo, "note": normalizedNotes, "stato": "In attesa", "priorita": false, "tipologia": tipologia});
++    try {
++      final ref = FirebaseFirestore.instance.collection(AppConstants.colOrdini).doc(widget.tavoloNumero);
++      final snap = await ref.get();
++      if (!snap.exists) {
++        await ref.set({"tavolo": widget.tavoloNumero, "stato": "bozza", "batch": 1, "timestamp": FieldValue.serverTimestamp(), "items": <Map<String, dynamic>>[]});
++      }
++      final data = (await ref.get()).data()!;
++      final items = List<Map<String, dynamic>>.from((data["items"] as Iterable?) ?? []);
++      final normalizedNotes = [...note]..sort();
++      final index = items.indexWhere((i) => i["nome"] == nome && i["stato"] == "In attesa" && (List<String>.from((i["note"] as Iterable?) ?? [])..sort()).join('|') == normalizedNotes.join('|'));
++      if (index != -1) {
++        items[index]["qty"] = (items[index]["qty"] as int? ?? 1) + 1;
++      } else {
++        items.add({
++          "nome": nome,
++          "qty": 1,
++          "prezzo": prezzo,
++          "note": normalizedNotes,
++          "stato": "In attesa",
++          "priorita": false,
++          "tipologia": tipologia,
++          "categoria": widget.categoriaNome,
++        });
++      }
++      await ref.update({"items": items, "timestamp": FieldValue.serverTimestamp()});
++    } catch (e) {
++      if (mounted) {
++        ScaffoldMessenger.of(context).showSnackBar(
++          SnackBar(content: Text("Impossibile aggiungere '$nome': $e"), backgroundColor: Colors.red),
++        );
++      }
+     }
+-    await ref.update({"items": items, "timestamp": FieldValue.serverTimestamp()});
+   }
+ 
+   Future<void> _rimuoviOrdineBase(String nome) async {
+     HapticFeedback.vibrate();
+-    final ref = FirebaseFirestore.instance.collection("ordini").doc(widget.tavoloNumero);
+-    final snap = await ref.get();
+-    if (!snap.exists) return;
+-    final data = snap.data()!;
+-    List<Map<String, dynamic>> items = List<Map<String, dynamic>>.from((data["items"] as Iterable?) ?? []);
+-    final index = items.indexWhere((i) => i["nome"] == nome && i["stato"] == "In attesa" && (i["note"] as List?)?.isEmpty == true);
+-    if (index != -1) {
+-      int currentQty = (items[index]["qty"] as int? ?? 1);
+-      if (currentQty > 1) {
+-        items[index]["qty"] = currentQty - 1;
+-      } else {
+-        items.removeAt(index);
++    try {
++      final ref = FirebaseFirestore.instance.collection(AppConstants.colOrdini).doc(widget.tavoloNumero);
++      final snap = await ref.get();
++      if (!snap.exists) return;
++      final data = snap.data()!;
++      List<Map<String, dynamic>> items = List<Map<String, dynamic>>.from((data["items"] as Iterable?) ?? []);
++      final index = items.indexWhere((i) => i["nome"] == nome && i["stato"] == "In attesa" && (i["note"] as List?)?.isEmpty == true);
++      if (index != -1) {
++        int currentQty = (items[index]["qty"] as int? ?? 1);
++        if (currentQty > 1) {
++          items[index]["qty"] = currentQty - 1;
++        } else {
++          items.removeAt(index);
++        }
++        await ref.update({"items": items, "timestamp": FieldValue.serverTimestamp()});
++      }
++    } catch (e) {
++      if (mounted) {
++        ScaffoldMessenger.of(context).showSnackBar(
++          SnackBar(content: Text("Impossibile aggiornare '$nome': $e"), backgroundColor: Colors.red),
++        );
+       }
+-      await ref.update({"items": items, "timestamp": FieldValue.serverTimestamp()});
+     }
+   }
+ }
+diff --git a/lib/screens/sala_screen.dart b/lib/screens/sala_screen.dart
+index 7152f60..ff0f863 100644
+--- a/lib/screens/sala_screen.dart
++++ b/lib/screens/sala_screen.dart
+@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
+ import 'package:intl/intl.dart';
+ import 'package:firebase_auth/firebase_auth.dart';
+ import 'package:shared_preferences/shared_preferences.dart';
++import '../core/constants.dart';
+ 
+ import 'ordini_screen.dart';
+ 
+@@ -11,9 +12,9 @@ class SalaScreen extends StatelessWidget {
+ 
+   @override
+   Widget build(BuildContext context) {
+-    final tavoliRef = FirebaseFirestore.instance.collection("tavoli");
+-    final prenotazioniRef = FirebaseFirestore.instance.collection("prenotazioni");
+-    final ordiniRef = FirebaseFirestore.instance.collection("ordini");
++    final tavoliRef = FirebaseFirestore.instance.collection(AppConstants.colTavoli);
++    final prenotazioniRef = FirebaseFirestore.instance.collection(AppConstants.colPrenotazioni);
++    final ordiniRef = FirebaseFirestore.instance.collection(AppConstants.colOrdini);
+ 
+     // Definiamo il range temporale per oggi (dalle 00:00 alle 23:59)
+     final now = DateTime.now();
+diff --git a/lib/screens/statistiche_screen.dart b/lib/screens/statistiche_screen.dart
+index a4ffeb4..26a9719 100644
+--- a/lib/screens/statistiche_screen.dart
++++ b/lib/screens/statistiche_screen.dart
+@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
+ import 'package:cloud_firestore/cloud_firestore.dart';
+ import 'package:fl_chart/fl_chart.dart';
+ import 'package:intl/intl.dart';
++import '../core/constants.dart';
+ 
+ class StatisticheScreen extends StatefulWidget {
+   const StatisticheScreen({super.key});
+@@ -28,7 +29,7 @@ class _StatisticheScreenState extends State<StatisticheScreen> {
+ 
+   void _fetchInitialData() {
+     // 1. Categorie
+-    FirebaseFirestore.instance.collection("categorie").orderBy("nome").snapshots().listen((snap) {
++    FirebaseFirestore.instance.collection(AppConstants.colCategorie).orderBy("nome").snapshots().listen((snap) {
+       if (mounted) {
+         setState(() {
+           categorieGlobali = ["Tutte"];
+@@ -39,7 +40,7 @@ class _StatisticheScreenState extends State<StatisticheScreen> {
+     });
+ 
+     // 2. Mappa Pane di Default dal Menù
+-    FirebaseFirestore.instance.collection("menu").get().then((snap) {
++    FirebaseFirestore.instance.collection(AppConstants.colMenu).get().then((snap) {
+       final Map<String, String> breadMap = {};
+       for (var doc in snap.docs) {
+         final data = doc.data();
+@@ -153,7 +154,7 @@ class _StatisticheScreenState extends State<StatisticheScreen> {
+           Expanded(
+             child: StreamBuilder<QuerySnapshot>(
+               stream: FirebaseFirestore.instance
+-                  .collection("vendite")
++                  .collection(AppConstants.colVendite)
+                   .where("data", isGreaterThanOrEqualTo: Timestamp.fromDate(inizio))
+                   .where("data", isLessThan: Timestamp.fromDate(fine))
+                   .snapshots(),
+diff --git a/lib/screens/tavolo_dettaglio_screen.dart b/lib/screens/tavolo_dettaglio_screen.dart
+index 333652a..616a009 100644
+--- a/lib/screens/tavolo_dettaglio_screen.dart
++++ b/lib/screens/tavolo_dettaglio_screen.dart
+@@ -1,6 +1,7 @@
+ import 'package:flutter/material.dart';
+ import 'package:cloud_firestore/cloud_firestore.dart';
+ import 'package:intl/intl.dart';
++import '../core/constants.dart';
+ 
+ import 'ordini_screen.dart';
+ 
+@@ -53,7 +54,7 @@ class _SezionePrenotazioni extends StatelessWidget {
+ 
+   @override
+   Widget build(BuildContext context) {
+-    final ref = FirebaseFirestore.instance.collection("prenotazioni");
++    final ref = FirebaseFirestore.instance.collection(AppConstants.colPrenotazioni);
+     return Scaffold(
+       floatingActionButton: FloatingActionButton(
+         heroTag: "btn_pren", // Tag unico per evitare conflitti
+diff --git a/lib/services/printer_service.dart b/lib/services/printer_service.dart
+index 077a266..5e6e606 100644
+--- a/lib/services/printer_service.dart
++++ b/lib/services/printer_service.dart
+@@ -5,9 +5,12 @@ import 'package:intl/intl.dart';
+ import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart';
+ import 'package:image/image.dart' as img;
+ import 'package:flutter/material.dart';
++import 'package:flutter/foundation.dart' show visibleForTesting;
+ import 'package:cloud_firestore/cloud_firestore.dart';
+ import '../models/ordine.dart';
++import '../models/categoria.dart';
+ import '../core/constants.dart';
++import 'settings_service.dart';
+ 
+ class PrinterService {
+   // --- FUNZIONE PRINCIPALE COMANDA ---
+@@ -15,18 +18,29 @@ class PrinterService {
+     List<String> errori = [];
+ 
+     // 1. Filtriamo gli items con logica robusta per bevande/cibi
+-    final foodItems = items.where((i) => !_isDrink(i)).toList();
+-    final drinkItems = items.where((i) => _isDrink(i)).toList();
++    final foodItems = items.where((i) => !isDrink(i)).toList();
++    final drinkItems = items.where((i) => isDrink(i)).toList();
++
++    // IP da Firestore (configurabili da Admin > Impostazioni Stampanti),
++    // con fallback automatico ai default hardcoded se non configurati.
++    final impostazioni = await SettingsService.caricaImpostazioniStampanti();
++    final ordinePosizioneCategorie = await _caricaOrdinePosizioneCategorie();
+ 
+     // 2. Procediamo con le stampe
+     if (foodItems.isNotEmpty) {
++      final ipCucina = impostazioni['ipCucina']!;
+       try {
+         final groupedFood = _groupItemsPerComanda(foodItems);
+-        final bytesFood = await _generaBytesReparto(tavolo, groupedFood, "CUCINA");
+-        await _sendToPrinter(bytesFood, AppConstants.ipCucina);
++        final bytesFood = await _generaBytesReparto(
++          tavolo,
++          groupedFood,
++          "CUCINA",
++          'food',
++          ordinePosizioneCategorie,
++        );
++        await _sendToPrinter(bytesFood, ipCucina);
+       } catch (e) {
+-        final msg = "CUCINA (IP: ${AppConstants.ipCucina})";
+-        errori.add(msg);
++        errori.add("CUCINA (IP: $ipCucina)");
+         // Registrazione automatica errore
+         await registraErroreStampa(
+           tavolo: tavolo,
+@@ -38,13 +52,19 @@ class PrinterService {
+     }
+ 
+     if (drinkItems.isNotEmpty) {
++      final ipBar = impostazioni['ipBar']!;
+       try {
+         final groupedDrink = _groupItemsPerComanda(drinkItems);
+-        final bytesDrink = await _generaBytesReparto(tavolo, groupedDrink, "BAR");
+-        await _sendToPrinter(bytesDrink, AppConstants.ipBar);
++        final bytesDrink = await _generaBytesReparto(
++          tavolo,
++          groupedDrink,
++          "BAR",
++          'drink',
++          ordinePosizioneCategorie,
++        );
++        await _sendToPrinter(bytesDrink, ipBar);
+       } catch (e) {
+-        final msg = "BAR (IP: ${AppConstants.ipBar})";
+-        errori.add(msg);
++        errori.add("BAR (IP: $ipBar)");
+         // Registrazione automatica errore
+         await registraErroreStampa(
+           tavolo: tavolo,
+@@ -60,23 +80,44 @@ class PrinterService {
+     }
+   }
+ 
+-  /// Determina se un elemento è una bevanda in modo robusto
+-  static bool _isDrink(OrderItem item) {
+-    // 1. Controllo esplicito sulla tipologia
+-    if (item.tipologia.toLowerCase() == 'drink') return true;
++  /// Determina se un elemento è una bevanda.
++  ///
++  /// FIX BUG STAMPA: prima il controllo per parole chiave (punto 2) veniva
++  /// eseguito SEMPRE, anche quando `tipologia` era già "food" in modo
++  /// esplicito e corretto. Risultato: un piatto come "Tiramisù al caffè" o
++  /// "Rum Baba" (tipologia = food) conteneva "caffè"/"rum" nel nome, quindi
++  /// veniva comunque dirottato sulla stampante bar — questo è esattamente il
++  /// "ogni tanto le comande food finiscono al bar" che stavi segnalando.
++  /// Ora la tipologia esplicita, quando valida, è l'UNICA fonte di verità e
++  /// non può più essere ribaltata dall'euristica. Le parole chiave restano
++  /// solo come fallback per dati mancanti/malformati (es. righe storiche
++  /// salvate prima che il campo tipologia esistesse).
++  @visibleForTesting
++  static bool isDrink(OrderItem item) {
++    final String tipologiaNorm = item.tipologia.trim().toLowerCase();
++
++    if (tipologiaNorm == 'drink') return true;
++    if (tipologiaNorm == 'food') return false;
++
++    // Fallback: scatta solo se la tipologia non è né 'food' né 'drink'.
++    debugPrint(
++      "PrinterService: tipologia mancante/non valida ('${item.tipologia}') "
++      "per '${item.nome}', applico l'euristica di fallback sulle parole chiave.",
++    );
+ 
+-    // 2. Controllo di sicurezza su parole chiave (in caso di configurazione errata nel menù)
+     final String nome = item.nome.toLowerCase();
+     final String cat = item.categoria.toLowerCase();
+-    
+-    final drinkKeywords = [
++
++    const drinkKeywords = [
+       'birra', 'beer', 'vino', 'wine', 'cola', 'fanta', 'sprite', 'acqua', 'water',
+       'cocktail', 'drink', 'amaro', 'caffe', 'caffè', 'bibita', 'bevanda', 'gin',
+       'tonic', 'rum', 'vodka', 'shottino', 'prosecco', 'spritz'
+     ];
+ 
+-    for (var keyword in drinkKeywords) {
+-      if (nome.contains(keyword) || cat.contains(keyword)) {
++    // Match a "parola intera", non substring: evita che "cola" intercetti
++    // "colazione" o che "vino" intercetti una parola composta.
++    for (final keyword in drinkKeywords) {
++      if (_containsWord(nome, keyword) || _containsWord(cat, keyword)) {
+         return true;
+       }
+     }
+@@ -84,6 +125,13 @@ class PrinterService {
+     return false;
+   }
+ 
++  /// Vero se `word` compare come token isolato dentro `text` (confronto a
++  /// parola intera, non substring).
++  static bool _containsWord(String text, String word) {
++    final normalizzato = text.toLowerCase().replaceAll(RegExp(r'[^a-zàèéìòù0-9]+'), ' ');
++    return normalizzato.split(' ').contains(word);
++  }
++
+   // Nuova logica di raggruppamento per comanda
+   static List<OrderItem> _groupItemsPerComanda(List<OrderItem> items) {
+     final Map<String, OrderItem> grouped = {};
+@@ -165,17 +213,35 @@ class PrinterService {
+     ]);
+     bytes += generator.hr();
+ 
+-    final itemsScontrino = _groupItemsPerScontrino(items);
++    final itemsScontrino = groupItemsPerScontrino(items);
++    final ordinePosizioneCategorie = await _caricaOrdinePosizioneCategorie();
+ 
+-    for (var item in itemsScontrino) {
+-      double prezzoTotaleItem = item.prezzo * item.qty;
+-      String nomePulito = _sanitizzaTesto(item.nome);
++    final drinkItems = itemsScontrino.where(isDrink).toList();
++    final foodItems = itemsScontrino.where((i) => !isDrink(i)).toList();
+ 
+-      bytes += generator.row([
+-        PosColumn(text: nomePulito, width: 7, styles: const PosStyles(fontType: PosFontType.fontA)),
+-        PosColumn(text: "${item.qty}", width: 2, styles: const PosStyles(align: PosAlign.center)),
+-        PosColumn(text: prezzoTotaleItem.toStringAsFixed(2), width: 3, styles: const PosStyles(align: PosAlign.right)),
+-      ]);
++    // --- BEVANDE: un unico blocco, riordinato per categoria ma senza sottotitoli ---
++    if (drinkItems.isNotEmpty) {
++      bytes += generator.text("BEVANDE", styles: const PosStyles(bold: true, fontType: PosFontType.fontA));
++      final drinkOrdinati = _raggruppaPerCategoria(drinkItems, ordinePosizioneCategorie, 'drink')
++          .expand((sezione) => sezione.items);
++      for (final item in drinkOrdinati) {
++        bytes += _rigaScontrino(generator, item);
++      }
++    }
++
++    // --- CIBO: diviso in una sottosezione per ciascuna categoria (Antipasti, Primi, ecc.) ---
++    if (foodItems.isNotEmpty) {
++      if (drinkItems.isNotEmpty) bytes += generator.feed(1);
++      bytes += generator.text("CIBO", styles: const PosStyles(bold: true, fontType: PosFontType.fontA));
++      for (final sezione in _raggruppaPerCategoria(foodItems, ordinePosizioneCategorie, 'food')) {
++        bytes += generator.text(
++          "  ${sezione.titolo.toUpperCase()}",
++          styles: const PosStyles(bold: true, fontType: PosFontType.fontB),
++        );
++        for (final item in sezione.items) {
++          bytes += _rigaScontrino(generator, item);
++        }
++      }
+     }
+     bytes += generator.hr();
+ 
+@@ -204,7 +270,8 @@ class PrinterService {
+     bytes += generator.cut();
+ 
+     try {
+-      await _sendToPrinter(bytes, AppConstants.ipBar);
++      final impostazioni = await SettingsService.caricaImpostazioniStampanti();
++      await _sendToPrinter(bytes, impostazioni['ipBar']!);
+     } catch (e) {
+       await registraErroreStampa(
+         tavolo: tavolo,
+@@ -216,20 +283,117 @@ class PrinterService {
+     }
+   }
+ 
+-  static List<OrderItem> _groupItemsPerScontrino(List<OrderItem> items) {
++  /// FIX: raggruppava solo per `nome`, quindi due varianti diverse dello
++  /// stesso piatto (es. una normale e una "NO cipolla") venivano fuse in
++  /// un'unica riga con una sola nota superstite. Stessa chiave già usata,
++  /// correttamente, in [_groupItemsPerComanda].
++  @visibleForTesting
++  static List<OrderItem> groupItemsPerScontrino(List<OrderItem> items) {
+     final Map<String, OrderItem> grouped = {};
+     for (var item in items) {
+-      if (grouped.containsKey(item.nome)) {
+-        grouped[item.nome]!.qty += item.qty;
++      final noteList = List<String>.from(item.note)..sort();
++      final key = "${item.nome}|${noteList.join(',')}|${item.priorita}";
++
++      if (grouped.containsKey(key)) {
++        grouped[key]!.qty += item.qty;
+       } else {
+-        grouped[item.nome] = item.copyWith();
++        grouped[key] = item.copyWith();
+       }
+     }
+     return grouped.values.toList();
+   }
+ 
++  /// Posizione assegnata alle categorie sconosciute, così finiscono sempre
++  /// in coda allo scontrino invece di rompere l'ordinamento.
++  static const int _posizioneCategoriaSconosciuta = 1 << 30;
++
++  /// Carica da Firestore l'ordine (campo "posizione") delle categorie: lo
++  /// stesso ordine già usato nella griglia categorie di OrdiniScreen. Se la
++  /// lettura fallisce (es. offline) si ripiega su un Map vuoto, e più sotto
++  /// verrà usato l'ordine alfabetico.
++  static Future<Map<String, int>> _caricaOrdinePosizioneCategorie() async {
++    try {
++      final snap = await FirebaseFirestore.instance
++          .collection(AppConstants.colCategorie)
++          .orderBy('posizione')
++          .get();
++
++      final categorie = snap.docs.map((d) => Categoria.fromFirestore(d)).toList();
++
++      final Map<String, int> ordine = {};
++      for (var i = 0; i < categorie.length; i++) {
++        final cat = categorie[i];
++        final nomeNorm = cat.nome.trim().toLowerCase();
++        if (nomeNorm.isEmpty) continue;
++        // Chiave = tipologia + nome: due categorie con lo stesso nome ma
++        // tipologia diversa (es. "Speciali" sia food che drink) restano
++        // distinte invece di sovrascriversi a vicenda.
++        final chiave = "${cat.tipologia.trim().toLowerCase()}|$nomeNorm";
++        ordine[chiave] = i;
++      }
++      return ordine;
++    } catch (e) {
++      debugPrint("PrinterService: impossibile caricare l'ordine delle categorie ($e), uso l'ordine alfabetico.");
++      return {};
++    }
++  }
++
++  /// Chiave di raggruppamento per categoria: gli item senza categoria
++  /// valorizzata (es. righe di ordini aperti prima di questa fix) finiscono
++  /// in una sezione "Altro" invece di sparire o far fallire la stampa.
++  @visibleForTesting
++  static String chiaveCategoria(OrderItem item) {
++    final categoria = item.categoria.trim();
++    if (categoria.isEmpty || categoria.toUpperCase() == 'N/A') {
++      return 'Altro';
++    }
++    return categoria;
++  }
++
++  /// Raggruppa gli item per categoria e ordina le categorie secondo la
++  /// "posizione" configurata in Gestione Categorie (fallback alfabetico per
++  /// quelle sconosciute).
++  static List<_SezioneStampa> _raggruppaPerCategoria(
++    List<OrderItem> items,
++    Map<String, int> ordinePosizioneCategorie,
++    String tipologia,
++  ) {
++    final Map<String, List<OrderItem>> perCategoria = {};
++    for (final item in items) {
++      perCategoria.putIfAbsent(chiaveCategoria(item), () => []).add(item);
++    }
++
++    final categorieOrdinate = perCategoria.keys.toList()
++      ..sort((a, b) {
++        final posA = ordinePosizioneCategorie["$tipologia|${a.toLowerCase()}"] ?? _posizioneCategoriaSconosciuta;
++        final posB = ordinePosizioneCategorie["$tipologia|${b.toLowerCase()}"] ?? _posizioneCategoriaSconosciuta;
++        if (posA != posB) return posA.compareTo(posB);
++        return a.compareTo(b);
++      });
++
++    return categorieOrdinate
++        .map((nomeCat) => _SezioneStampa(titolo: nomeCat, items: perCategoria[nomeCat]!))
++        .toList();
++  }
++
++  static List<int> _rigaScontrino(Generator generator, OrderItem item) {
++    final double prezzoTotaleItem = item.prezzo * item.qty;
++    final String nomePulito = _sanitizzaTesto(item.nome);
++    return generator.row([
++      PosColumn(text: nomePulito, width: 7, styles: const PosStyles(fontType: PosFontType.fontA)),
++      PosColumn(text: "${item.qty}", width: 2, styles: const PosStyles(align: PosAlign.center)),
++      PosColumn(text: prezzoTotaleItem.toStringAsFixed(2), width: 3, styles: const PosStyles(align: PosAlign.right)),
++    ]);
++  }
++
+   // --- HELPER PRIVATI ---
+-  static Future<List<int>> _generaBytesReparto(String tavolo, List<OrderItem> items, String titolo) async {
++  static Future<List<int>> _generaBytesReparto(
++    String tavolo,
++    List<OrderItem> items,
++    String titolo,
++    String tipologia,
++    Map<String, int> ordinePosizioneCategorie,
++  ) async {
+     final profile = await CapabilityProfile.load();
+     final generator = Generator(PaperSize.mm80, profile);
+     List<int> bytes = [];
+@@ -237,6 +401,10 @@ class PrinterService {
+ 
+     bytes += generator.beep(n: 3, duration: PosBeepDuration.beep250ms);
+ 
++    // FIX: 'titolo' arrivava già come parametro ma non veniva mai stampato,
++    // quindi i due scontrini (CUCINA/BAR) erano indistinguibili a colpo
++    // d'occhio se finivano mescolati sullo stesso banco.
++    bytes += generator.text(titolo, styles: const PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2, width: PosTextSize.size2, fontType: PosFontType.fontB));
+     bytes += generator.text("TAVOLO: $tavolo", styles: const PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2, width: PosTextSize.size2, fontType: PosFontType.fontB));
+     bytes += generator.feed(1);
+     bytes += generator.text("ORA: $ora", styles: const PosStyles(align: PosAlign.center, height: PosTextSize.size2, width: PosTextSize.size2));
+@@ -247,17 +415,47 @@ class PrinterService {
+ 
+     if (priorityItems.isNotEmpty) {
+       bytes += generator.text("PRIORITA'", styles: const PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2, width: PosTextSize.size2, fontType: PosFontType.fontB));
+-      for (var item in priorityItems) { bytes += _formatRigaComanda(generator, item); }
++      bytes += _stampaSezioniComanda(generator, priorityItems, tipologia, ordinePosizioneCategorie);
+       if (normalItems.isNotEmpty) bytes += generator.hr();
+     }
+ 
+-    for (var item in normalItems) { bytes += _formatRigaComanda(generator, item); }
++    bytes += _stampaSezioniComanda(generator, normalItems, tipologia, ordinePosizioneCategorie);
+ 
+     bytes += generator.feed(1);
+     bytes += generator.cut();
+     return bytes;
+   }
+ 
++  /// Stampa gli item raggruppati per categoria (stesso criterio dello
++  /// scontrino cliente). Il sottotitolo di categoria si stampa solo se ce
++  /// n'è più di una nel gruppo: con una sola categoria sarebbe un'etichetta
++  /// ridondante che spreca solo carta e tempo di lettura in cucina.
++  static List<int> _stampaSezioniComanda(
++    Generator generator,
++    List<OrderItem> items,
++    String tipologia,
++    Map<String, int> ordinePosizioneCategorie,
++  ) {
++    if (items.isEmpty) return [];
++
++    List<int> bytes = [];
++    final sezioni = _raggruppaPerCategoria(items, ordinePosizioneCategorie, tipologia);
++    final mostraSottotitoli = sezioni.length > 1;
++
++    for (final sezione in sezioni) {
++      if (mostraSottotitoli) {
++        bytes += generator.text(
++          sezione.titolo.toUpperCase(),
++          styles: const PosStyles(bold: true, fontType: PosFontType.fontB),
++        );
++      }
++      for (final item in sezione.items) {
++        bytes += _formatRigaComanda(generator, item);
++      }
++    }
++    return bytes;
++  }
++
+   static List<int> _formatRigaComanda(Generator generator, OrderItem item) {
+     List<int> bytes = [];
+     String nomePulito = _sanitizzaTesto(item.nome);
+@@ -274,25 +472,29 @@ class PrinterService {
+     return bytes;
+   }
+ 
+-  static Future<void> _sendToPrinter(List<int> bytes, String ip) async {
+-    try {
+-      final socket = await Socket.connect(ip, AppConstants.printerPort, timeout: AppConstants.printerTimeout);
+-      
+-      // Tentativo di controllo stato (opzionale, non tutte le stampanti rispondono)
+-      // 0x10 0x04 0x01 = DLE EOT 1 (Printer status)
+-      // socket.add([0x10, 0x04, 0x01]); 
+-      
+-      socket.add(bytes);
+-      await socket.flush();
+-      
+-      // Aspettiamo un istante per vedere se il socket si chiude male
+-      await Future<void>.delayed(const Duration(milliseconds: 500));
+-      
+-      socket.destroy();
+-      debugPrint("Stampa inviata con successo a $ip");
+-    } catch (e) {
+-      debugPrint("Errore stampante $ip: $e");
+-      rethrow; 
++  /// Invia i byte alla stampante di rete, con un retry (backoff breve) prima
++  /// di arrendersi: su wifi da locale un singolo timeout isolato è comune e
++  /// prima bastava un hiccup di rete per perdere la comanda e dover
++  /// ristampare a mano.
++  static Future<void> _sendToPrinter(List<int> bytes, String ip, {int tentativi = 2}) async {
++    for (int tentativo = 1; tentativo <= tentativi; tentativo++) {
++      try {
++        final socket = await Socket.connect(ip, AppConstants.printerPort, timeout: AppConstants.printerTimeout);
++
++        socket.add(bytes);
++        await socket.flush();
++
++        // Aspettiamo un istante per vedere se il socket si chiude male
++        await Future<void>.delayed(const Duration(milliseconds: 500));
++
++        socket.destroy();
++        debugPrint("Stampa inviata con successo a $ip (tentativo $tentativo)");
++        return;
++      } catch (e) {
++        debugPrint("Errore stampante $ip (tentativo $tentativo/$tentativi): $e");
++        if (tentativo == tentativi) rethrow;
++        await Future<void>.delayed(Duration(milliseconds: 400 * tentativo));
++      }
+     }
+   }
+ 
+@@ -326,3 +528,11 @@ class PrinterService {
+     }
+   }
+ }
++
++/// Una sezione dello scontrino: un titolo (es. il nome della categoria) e
++/// gli item, già ordinati, che vi appartengono.
++class _SezioneStampa {
++  final String titolo;
++  final List<OrderItem> items;
++  const _SezioneStampa({required this.titolo, required this.items});
++}
+diff --git a/lib/services/settings_service.dart b/lib/services/settings_service.dart
+new file mode 100644
+index 0000000..fec5caf
+--- /dev/null
++++ b/lib/services/settings_service.dart
+@@ -0,0 +1,61 @@
++import 'package:cloud_firestore/cloud_firestore.dart';
++import 'package:flutter/foundation.dart';
++import '../core/constants.dart';
++
++/// Gestisce le impostazioni configurabili da Firestore (oggi: gli IP delle
++/// due stampanti). Prima questi IP erano hardcoded in [AppConstants]: per
++/// cambiare stampante o rete serviva ricompilare e ripubblicare l'app.
++///
++/// Ora vengono letti dal documento `impostazioni/stampanti` e sono
++/// modificabili dalla schermata Admin > Impostazioni Stampanti, senza
++/// toccare il codice. Se il documento non esiste ancora o la lettura
++/// fallisce (es. offline), si usano comunque i valori di [AppConstants]
++/// come default, quindi l'app continua a funzionare "out of the box".
++class SettingsService {
++  static Map<String, String>? _cache;
++
++  static DocumentReference<Map<String, dynamic>> get _docStampanti => FirebaseFirestore.instance
++      .collection(AppConstants.colImpostazioni)
++      .doc('stampanti');
++
++  /// Ritorna una mappa con chiavi 'ipCucina' e 'ipBar'. Cachata in memoria
++  /// per la durata della sessione: chiamare [invalidaCache] dopo un salvataggio
++  /// riuscito per non dover riavviare l'app prima che il nuovo IP venga usato.
++  static Future<Map<String, String>> caricaImpostazioniStampanti() async {
++    if (_cache != null) return _cache!;
++
++    try {
++      final doc = await _docStampanti.get();
++      final data = doc.data();
++
++      final String ipCucina = _valoreOFallback(data?['ipCucina'], AppConstants.ipCucina);
++      final String ipBar = _valoreOFallback(data?['ipBar'], AppConstants.ipBar);
++
++      _cache = {'ipCucina': ipCucina, 'ipBar': ipBar};
++      return _cache!;
++    } catch (e) {
++      debugPrint("SettingsService: impossibile leggere le impostazioni stampanti ($e), uso i default.");
++      return {'ipCucina': AppConstants.ipCucina, 'ipBar': AppConstants.ipBar};
++    }
++  }
++
++  static String _valoreOFallback(dynamic valore, String fallback) {
++    if (valore is String && valore.trim().isNotEmpty) return valore.trim();
++    return fallback;
++  }
++
++  static Future<void> salvaImpostazioniStampanti({
++    required String ipCucina,
++    required String ipBar,
++  }) async {
++    await _docStampanti.set({
++      'ipCucina': ipCucina.trim(),
++      'ipBar': ipBar.trim(),
++    }, SetOptions(merge: true));
++    invalidaCache();
++  }
++
++  static void invalidaCache() {
++    _cache = null;
++  }
++}
+diff --git a/test/printer_service_test.dart b/test/printer_service_test.dart
+new file mode 100644
+index 0000000..a5ac199
+--- /dev/null
++++ b/test/printer_service_test.dart
+@@ -0,0 +1,112 @@
++// Test di unità per la logica di stampa (PrinterService).
++//
++// Sostituisce il vecchio `widget_test.dart`, che era ancora il test di
++// default del template Flutter ("counter smoke test") e non aveva alcun
++// legame con l'app reale.
++//
++// Qui testiamo solo logica pura — niente Firestore, niente rete verso le
++// stampanti — quindi girano ovunque, in pochi millisecondi, senza bisogno
++// di hardware o di mock complessi. PrinterService.isDrink,
++// .groupItemsPerScontrino e .chiaveCategoria sono marcati
++// @visibleForTesting proprio per essere richiamabili da qui pur restando
++// fuori dalla normale API pubblica del servizio.
++//
++// Esegui con: flutter test
++
++import 'package:flutter_test/flutter_test.dart';
++import 'package:sherwood_flutter/models/ordine.dart';
++import 'package:sherwood_flutter/services/printer_service.dart';
++
++OrderItem _item({
++  required String nome,
++  required String tipologia,
++  String categoria = 'N/A',
++  List<String> note = const [],
++  int qty = 1,
++}) {
++  return OrderItem(
++    nome: nome,
++    qty: qty,
++    note: note,
++    tipologia: tipologia,
++    prezzo: 1.0,
++    categoria: categoria,
++  );
++}
++
++void main() {
++  group('PrinterService.isDrink', () {
++    test('un piatto food con "caffè" nel nome NON finisce più al bar (bug originale)', () {
++      final item = _item(nome: 'Tiramisù al caffè', tipologia: 'food');
++      expect(PrinterService.isDrink(item), isFalse);
++    });
++
++    test('un piatto food con "rum" nel nome resta food', () {
++      final item = _item(nome: 'Rum Baba', tipologia: 'food');
++      expect(PrinterService.isDrink(item), isFalse);
++    });
++
++    test('una bevanda con tipologia esplicita "drink" viene rispettata', () {
++      final item = _item(nome: 'Coca Cola', tipologia: 'drink');
++      expect(PrinterService.isDrink(item), isTrue);
++    });
++
++    test('senza tipologia valida scatta il fallback per parola chiave', () {
++      final item = _item(nome: 'Birra Peroni', tipologia: '');
++      expect(PrinterService.isDrink(item), isTrue);
++    });
++
++    test('il fallback controlla anche la categoria, non solo il nome', () {
++      final item = _item(nome: 'Proposta dello chef', tipologia: '', categoria: 'Cocktail');
++      expect(PrinterService.isDrink(item), isTrue);
++    });
++
++    test('il fallback è a parola intera: "Colazione" non scatta per "cola"', () {
++      final item = _item(nome: "Colazione all'inglese", tipologia: '');
++      expect(PrinterService.isDrink(item), isFalse);
++    });
++  });
++
++  group('PrinterService.groupItemsPerScontrino', () {
++    test('due varianti diverse dello stesso piatto restano righe separate', () {
++      final items = [
++        _item(nome: 'Pizza Margherita', tipologia: 'food'),
++        _item(nome: 'Pizza Margherita', tipologia: 'food', note: const ['NO basilico']),
++      ];
++
++      final result = PrinterService.groupItemsPerScontrino(items);
++
++      expect(result.length, 2);
++      expect(result.every((i) => i.qty == 1), isTrue);
++    });
++
++    test('due item identici (stesso nome, stesse note) si sommano in una riga', () {
++      final items = [
++        _item(nome: 'Pizza Margherita', tipologia: 'food', note: const ['NO basilico']),
++        _item(nome: 'Pizza Margherita', tipologia: 'food', note: const ['NO basilico']),
++      ];
++
++      final result = PrinterService.groupItemsPerScontrino(items);
++
++      expect(result.length, 1);
++      expect(result.first.qty, 2);
++    });
++  });
++
++  group('PrinterService.chiaveCategoria', () {
++    test('categoria "N/A" finisce nel bucket "Altro"', () {
++      final item = _item(nome: 'Test', tipologia: 'food', categoria: 'N/A');
++      expect(PrinterService.chiaveCategoria(item), 'Altro');
++    });
++
++    test('categoria vuota finisce nel bucket "Altro"', () {
++      final item = _item(nome: 'Test', tipologia: 'food', categoria: '');
++      expect(PrinterService.chiaveCategoria(item), 'Altro');
++    });
++
++    test('categoria valorizzata viene mantenuta com\'è', () {
++      final item = _item(nome: 'Test', tipologia: 'food', categoria: 'Primi Piatti');
++      expect(PrinterService.chiaveCategoria(item), 'Primi Piatti');
++    });
++  });
++}
+diff --git a/test/widget_test.dart b/test/widget_test.dart
+deleted file mode 100644
+index 26002e9..0000000
+--- a/test/widget_test.dart
++++ /dev/null
+@@ -1,30 +0,0 @@
+-// This is a basic Flutter widget test.
+-//
+-// To perform an interaction with a widget in your test, use the WidgetTester
+-// utility in the flutter_test package. For example, you can send tap and scroll
+-// gestures. You can also use WidgetTester to find child widgets in the widget
+-// tree, read text, and verify that the values of widget properties are correct.
+-
+-import 'package:flutter/material.dart';
+-import 'package:flutter_test/flutter_test.dart';
+-
+-import 'package:sherwood_flutter/main.dart';
+-
+-void main() {
+-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
+-    // Build our app and trigger a frame.
+-    await tester.pumpWidget(const MyApp());
+-
+-    // Verify that our counter starts at 0.
+-    expect(find.text('0'), findsOneWidget);
+-    expect(find.text('1'), findsNothing);
+-
+-    // Tap the '+' icon and trigger a frame.
+-    await tester.tap(find.byIcon(Icons.add));
+-    await tester.pump();
+-
+-    // Verify that our counter has incremented.
+-    expect(find.text('0'), findsNothing);
+-    expect(find.text('1'), findsOneWidget);
+-  });
+-}

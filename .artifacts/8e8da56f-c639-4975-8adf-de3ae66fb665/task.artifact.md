@@ -1,0 +1,5 @@
+- [x] Fix `RenderFlex` overflow in `PrinterErrorBanner`
+    - [x] Replace `Row` + `Expanded` with `ListTile`
+    - [x] Add `maxLines` and `overflow` to error text
+    - [x] Add decorative separator between multiple errors
+- [x] Verify UI stability with `flutter analyze`

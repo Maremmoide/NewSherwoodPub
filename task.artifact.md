@@ -1,0 +1,7 @@
+- [ ] Implement Dynamic Sandwich Grouping in Statistics
+    - [ ] Fetch and map default bread types from `menu` in `initState`
+    - [ ] Create `_getBreadCategory` helper logic (handles name + notes)
+    - [ ] Refactor `productStats` aggregation to support bread groups
+    - [ ] Update UI to render multiple tables for "Panini" category
+    - [ ] Add sub-totals for each bread group
+- [ ] Verify with `flutter analyze`

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "318251144466",
+    "project_id": "sherwood-test-ef782",
+    "storage_bucket": "sherwood-test-ef782.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:318251144466:android:1c4a7cfb1ec3c793814fcb",
+        "android_client_info": {
+          "package_name": "com.example.sherwood_flutter"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDvueUl2xfbTNqWn_04kk7RHuNcOCMxcOE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
