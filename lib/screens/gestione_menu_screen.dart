@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/empty_state.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../core/constants.dart';
 
@@ -451,7 +452,7 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
                       final list = sn.data!.docs.where((p) =>
                           p["nome"].toString().toLowerCase().contains(search)).toList();
 
-                      if (list.isEmpty) return const Center(child: Text("Nessun prodotto trovato"));
+                      if (list.isEmpty) return const EmptyState(icona: Icons.restaurant_menu, messaggio: "Nessun prodotto trovato");
 
                       return ListView.separated(
                         shrinkWrap: true,

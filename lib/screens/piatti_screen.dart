@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../widgets/empty_state.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/services.dart';
 import 'personalizza_piatto_dialog.dart';
@@ -138,7 +139,7 @@ class _PiattiScreenState extends State<PiattiScreen> {
                     }).toList();
 
                     if (filteredDocs.isEmpty) {
-                      return const Center(child: Text("Nessun prodotto trovato"));
+                      return const EmptyState(icona: Icons.restaurant_menu, messaggio: "Nessun prodotto trovato");
                     }
 
                     return ReorderableListView.builder(

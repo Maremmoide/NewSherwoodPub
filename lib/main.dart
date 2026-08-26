@@ -33,7 +33,19 @@ Future<void> main() async {
   }
 
   // Avviamo il listener globale per le notifiche
-  NotificationService().startListening();
+  // FIX: prima partiva qui, cioè PRIMA del login (persino sulla schermata
+  // di login stessa). Le regole Firestore richiedono un utente autenticato
+  // per leggere "errori_stampa", quindi ogni avvio generava un
+  // permission-denied in console. Ora segue lo stato di autenticazione:
+  // parte al login, si ferma al logout (stopListening() esisteva già ma
+  // non veniva mai chiamato).
+  FirebaseAuth.instance.authStateChanges().listen((user) {
+    if (user != null) {
+      NotificationService().startListening();
+    } else {
+      NotificationService().stopListening();
+    }
+  });
 
   // Leggiamo il ruolo salvato localmente per un avvio istantaneo
   final prefs = await SharedPreferences.getInstance();

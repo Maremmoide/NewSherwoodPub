@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/empty_state.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../core/constants.dart';
 
@@ -128,7 +129,7 @@ class _GestioneMagazzinoScreenState extends State<GestioneMagazzinoScreen> {
           }).toList();
 
           if (prodottiFiltrati.isEmpty) {
-            return const Center(child: Text("Nessun prodotto trovato"));
+            return const EmptyState(icona: Icons.inventory_2_outlined, messaggio: "Nessun prodotto trovato");
           }
 
           return ListView.builder(

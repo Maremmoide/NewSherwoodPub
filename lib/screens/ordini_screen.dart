@@ -252,7 +252,6 @@ class _OrdiniScreenState extends State<OrdiniScreen> {
             child: const Text("SOLO INVIO (NO STAMPA)"),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.green),
             onPressed: () async {
               Navigator.pop(context); 
               await _eseguiInvioCucina(items, ordineRef, stampa: true);

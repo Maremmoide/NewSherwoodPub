@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/empty_state.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/prodotto.dart';
 import '../core/constants.dart';
@@ -133,7 +134,7 @@ class _GestioneProdottiScreenState extends State<GestioneProdottiScreen> {
           }).toList();
 
           if (prodottiFiltrati.isEmpty) {
-            return const Center(child: Text("Nessun prodotto corrisponde ai filtri"));
+            return const EmptyState(icona: Icons.search_off, messaggio: "Nessun prodotto corrisponde ai filtri");
           }
 
           return ListView.builder(

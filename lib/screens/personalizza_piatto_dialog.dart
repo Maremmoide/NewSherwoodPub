@@ -265,10 +265,9 @@ class _PersonalizzaPiattoDialogState extends State<PersonalizzaPiattoDialog> {
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text("ANNULLA")),
         ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: isModifica ? Colors.blue : Colors.green,
-            foregroundColor: Colors.white,
-          ),
+          style: isModifica
+              ? ElevatedButton.styleFrom(backgroundColor: Colors.blue, foregroundColor: Colors.white)
+              : null,
           onPressed: _salvaOrdine,
           child: Text(isModifica ? "SALVA MODIFICHE" : "CONFERMA E AGGIUNGI"),
         ),

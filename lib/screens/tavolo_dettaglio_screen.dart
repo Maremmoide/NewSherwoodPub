@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/empty_state.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import '../core/constants.dart';
@@ -66,7 +67,7 @@ class _SezionePrenotazioni extends StatelessWidget {
         builder: (context, snapshot) {
           if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
           final docs = snapshot.data!.docs;
-          if (docs.isEmpty) return const Center(child: Text("Nessuna prenotazione attiva"));
+          if (docs.isEmpty) return const EmptyState(icona: Icons.event_seat_outlined, messaggio: "Nessuna prenotazione attiva");
 
           return ListView.builder(
             padding: const EdgeInsets.all(10),

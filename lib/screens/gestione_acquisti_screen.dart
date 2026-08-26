@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/empty_state.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import '../models/acquisto.dart';
@@ -34,7 +35,7 @@ class _GestioneAcquistiScreenState extends State<GestioneAcquistiScreen> {
           final acquisti = snapshot.data!.docs.map((d) => Acquisto.fromFirestore(d)).toList();
 
           if (acquisti.isEmpty) {
-            return const Center(child: Text("Nessun acquisto in archivio"));
+            return const EmptyState(icona: Icons.shopping_cart_outlined, messaggio: "Nessun acquisto in archivio");
           }
 
           return ListView.builder(
@@ -386,7 +387,7 @@ class _DialogSelettoreProdottoState extends State<_DialogSelettoreProdotto> {
                         .where((p) => p.nome.toLowerCase().contains(searchQuery))
                         .toList();
 
-                    if (prodotti.isEmpty) return const Center(child: Text("Nessun prodotto trovato"));
+                    if (prodotti.isEmpty) return const EmptyState(icona: Icons.inventory_2_outlined, messaggio: "Nessun prodotto trovato");
 
                     return ListView.separated(
                       itemCount: prodotti.length,

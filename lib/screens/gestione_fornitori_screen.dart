@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/empty_state.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../core/constants.dart';
 
@@ -80,7 +81,7 @@ class _GestioneFornitoriScreenState extends State<GestioneFornitoriScreen> {
             }).toList();
 
             if (fornitoriFiltrati.isEmpty) {
-              return const Center(child: Text("Nessun fornitore trovato"));
+              return const EmptyState(icona: Icons.local_shipping_outlined, messaggio: "Nessun fornitore trovato");
             }
 
             return ListView.builder(

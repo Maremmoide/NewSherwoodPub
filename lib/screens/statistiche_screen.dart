@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/empty_state.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:intl/intl.dart';
@@ -591,7 +592,7 @@ class _StatisticheScreenState extends State<StatisticheScreen> {
   }
 
   Widget _buildProductRankings(Map<String, Map<String, dynamic>> stats) {
-    if (stats.isEmpty) return const Text("Nessun dato disponibile");
+    if (stats.isEmpty) return const EmptyState(icona: Icons.bar_chart, messaggio: "Nessun dato disponibile");
 
     final sortedByQty = stats.entries.toList()..sort((a, b) => (b.value["qty"] as int).compareTo(a.value["qty"] as int));
     final sortedByRev = stats.entries.toList()..sort((a, b) => (b.value["revenue"] as double).compareTo(a.value["revenue"] as double));

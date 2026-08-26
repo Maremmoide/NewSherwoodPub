@@ -1,6 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
+import '../widgets/empty_state.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 import '../models/ordine.dart';
@@ -92,7 +93,7 @@ class CucinaScreen extends StatelessWidget {
 
         final ordiniDocs = snapshot.data?.docs ?? [];
         if (ordiniDocs.isEmpty) {
-          return const Center(child: Text("Nessun ordine presente", style: TextStyle(color: Colors.grey)));
+          return const EmptyState(icona: Icons.receipt_long_outlined, messaggio: "Nessun ordine presente");
         }
 
         return ListView.builder(
