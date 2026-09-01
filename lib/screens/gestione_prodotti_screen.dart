@@ -217,8 +217,42 @@ class _GestioneProdottiScreenState extends State<GestioneProdottiScreen> {
 
   void _showDialogProdotto(BuildContext context, CollectionReference prodottiRef, CollectionReference fornitoriRef, {Prodotto? prodotto}) {
     final nomeController = TextEditingController(text: prodotto?.nome ?? "");
-    final prezzoController = TextEditingController(text: prodotto != null ? prodotto.prezzoKg.toString() : "");
+    final prezzoController = TextEditingController(text: prodotto != null ? prodotto.prezzoKg.toString() : "0");
     final sogliaController = TextEditingController(text: prodotto != null ? prodotto.sogliaMinima.toString() : "0");
+    
+    // Campi per "Aggiungi al menù"
+    bool aggiungiAlMenu = false;
+    final menuQtyController = TextEditingController(text: "1");
+    final menuPrezzoVenditaController = TextEditingController(text: "0");
+    String? menuCatId;
+    String? menuCatNome;
+
+    final prezzoFocus = FocusNode();
+    final sogliaFocus = FocusNode();
+    final menuQtyFocus = FocusNode();
+    final menuPrezzoFocus = FocusNode();
+
+    prezzoFocus.addListener(() {
+      if (prezzoFocus.hasFocus && (prezzoController.text == "0" || prezzoController.text == "0.0")) {
+        prezzoController.clear();
+      }
+    });
+    sogliaFocus.addListener(() {
+      if (sogliaFocus.hasFocus && (sogliaController.text == "0" || sogliaController.text == "0.0")) {
+        sogliaController.clear();
+      }
+    });
+    menuQtyFocus.addListener(() {
+      if (menuQtyFocus.hasFocus && (menuQtyController.text == "0" || menuQtyController.text == "0.0")) {
+        menuQtyController.clear();
+      }
+    });
+    menuPrezzoFocus.addListener(() {
+      if (menuPrezzoFocus.hasFocus && (menuPrezzoVenditaController.text == "0" || menuPrezzoVenditaController.text == "0.0")) {
+        menuPrezzoVenditaController.clear();
+      }
+    });
+
     final formKey = GlobalKey<FormState>();
 
     String fId = prodotto?.fornitoreId ?? "";
@@ -266,10 +300,13 @@ class _GestioneProdottiScreenState extends State<GestioneProdottiScreen> {
                   const SizedBox(height: 16),
                   TextFormField(
                     controller: prezzoController,
+                    focusNode: prezzoFocus,
                     decoration: InputDecoration(labelText: "Prezzo al $unitaMisura (€)"),
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     validator: (v) {
-                      final numero = double.tryParse((v ?? '').trim().replaceAll(',', '.'));
+                      final val = (v ?? '').trim().replaceAll(',', '.');
+                      if (val.isEmpty) return "Inserisci un prezzo";
+                      final numero = double.tryParse(val);
                       if (numero == null) return "Inserisci un prezzo valido";
                       if (numero <= 0) return "Il prezzo deve essere maggiore di zero";
                       return null;
@@ -278,13 +315,16 @@ class _GestioneProdottiScreenState extends State<GestioneProdottiScreen> {
                   const SizedBox(height: 16),
                   TextFormField(
                     controller: sogliaController,
+                    focusNode: sogliaFocus,
                     decoration: InputDecoration(
                       labelText: "Soglia minima ($unitaMisura)",
                       prefixIcon: const Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 20),
                     ),
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     validator: (v) {
-                      final numero = double.tryParse((v ?? '').trim().replaceAll(',', '.'));
+                      final val = (v ?? '').trim().replaceAll(',', '.');
+                      if (val.isEmpty) return "Inserisci la soglia";
+                      final numero = double.tryParse(val);
                       if (numero == null) return "Inserisci un numero valido";
                       if (numero < 0) return "La soglia non può essere negativa";
                       return null;
@@ -310,6 +350,74 @@ class _GestioneProdottiScreenState extends State<GestioneProdottiScreen> {
                     );
                   },
                 ),
+                if (prodotto == null) ...[
+                  const SizedBox(height: 20),
+                  const Divider(),
+                  SwitchListTile(
+                    title: const Text("Aggiungi anche al Menù", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blue)),
+                    subtitle: const Text("Crea automaticamente un piatto pronto per la vendita"),
+                    value: aggiungiAlMenu,
+                    onChanged: (v) => setState(() => aggiungiAlMenu = v),
+                  ),
+                  if (aggiungiAlMenu) ...[
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      controller: menuQtyController,
+                      focusNode: menuQtyFocus,
+                      decoration: InputDecoration(
+                        labelText: "Quantità nel piatto ($unitaMisura)",
+                        hintText: "es. 1 per bibite, 0.150 per carne",
+                        border: const OutlineInputBorder(),
+                      ),
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      validator: (v) {
+                        if (!aggiungiAlMenu) return null;
+                        final val = (v ?? '').trim().replaceAll(',', '.');
+                        if (val.isEmpty) return "Inserisci la quantità";
+                        final n = double.tryParse(val);
+                        if (n == null || n <= 0) return "Quantità non valida";
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: menuPrezzoVenditaController,
+                      focusNode: menuPrezzoFocus,
+                      decoration: const InputDecoration(
+                        labelText: "Prezzo di Vendita (€)",
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      validator: (v) {
+                        if (!aggiungiAlMenu) return null;
+                        final val = (v ?? '').trim().replaceAll(',', '.');
+                        if (val.isEmpty) return "Inserisci il prezzo";
+                        final n = double.tryParse(val);
+                        if (n == null || n <= 0) return "Prezzo non valido";
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    StreamBuilder<QuerySnapshot>(
+                      stream: FirebaseFirestore.instance.collection(AppConstants.colCategorie).orderBy("nome").snapshots(),
+                      builder: (context, snapshot) {
+                        if (!snapshot.hasData) return const LinearProgressIndicator();
+                        return DropdownButtonFormField<String>(
+                          decoration: const InputDecoration(labelText: "Categoria Menù", border: OutlineInputBorder()),
+                          items: snapshot.data!.docs.map((c) {
+                            return DropdownMenuItem(
+                              value: c.id,
+                              child: Text(c["nome"] as String),
+                              onTap: () => menuCatNome = c["nome"] as String,
+                            );
+                          }).toList(),
+                          onChanged: (v) => setState(() => menuCatId = v),
+                          validator: (v) => (aggiungiAlMenu && (v == null || v.isEmpty)) ? "Seleziona una categoria" : null,
+                        );
+                      },
+                    ),
+                  ],
+                ],
                 ],
               ),
             ),
@@ -317,23 +425,60 @@ class _GestioneProdottiScreenState extends State<GestioneProdottiScreen> {
           actions: [
             TextButton(onPressed: () => Navigator.pop(context), child: const Text("Annulla")),
             ElevatedButton(
-              onPressed: () {
+              onPressed: () async {
                 if (formKey.currentState!.validate()) {
+                  final double pKg = double.parse(prezzoController.text.trim().replaceAll(',', '.'));
+                  final double sMin = double.parse(sogliaController.text.trim().replaceAll(',', '.'));
+
                   final data = {
                     "nome": nomeController.text.trim(),
                     "fornitoreId": fId,
                     "fornitoreNome": fNome,
-                    "prezzoKg": double.parse(prezzoController.text.trim().replaceAll(',', '.')),
+                    "prezzoKg": pKg,
                     "unitaMisura": unitaMisura,
                     "tipologia": tipologia,
-                    "sogliaMinima": double.parse(sogliaController.text.trim().replaceAll(',', '.')),
+                    "sogliaMinima": sMin,
+                    "stock": prodotto?.stock ?? 0.0,
                   };
+
+                  String prodId;
                   if (prodotto == null) {
-                    prodottiRef.add(data);
+                    final docRef = await prodottiRef.add(data);
+                    prodId = docRef.id;
+
+                    // Gestione Menù
+                    if (aggiungiAlMenu) {
+                      final double mQty = double.parse(menuQtyController.text.trim().replaceAll(',', '.'));
+                      final double mPrezzo = double.parse(menuPrezzoVenditaController.text.trim().replaceAll(',', '.'));
+                      
+                      // Calcolo posizione ultima
+                      final menuRef = FirebaseFirestore.instance.collection(AppConstants.colMenu);
+                      final queryPos = await menuRef.orderBy('posizione', descending: true).limit(1).get();
+                      int ultimaPos = queryPos.docs.isNotEmpty ? (queryPos.docs.first.get('posizione') as int? ?? 0) : 0;
+
+                      await menuRef.add({
+                        "nome": data["nome"],
+                        "prezzo": mPrezzo,
+                        "categoriaId": menuCatId,
+                        "categoriaNome": menuCatNome,
+                        "tipologia": tipologia,
+                        "costoProduzione": pKg * mQty,
+                        "posizione": ultimaPos + 1,
+                        "ingredienti": [
+                          {
+                            "prodottoId": prodId,
+                            "nome": data["nome"],
+                            "peso": mQty,
+                            "um": unitaMisura,
+                            "costo": pKg * mQty,
+                          }
+                        ]
+                      });
+                    }
                   } else {
-                    prodottiRef.doc(prodotto.id).update(data);
+                    await prodottiRef.doc(prodotto.id).update(data);
                   }
-                  Navigator.pop(context);
+                  if (context.mounted) Navigator.pop(context);
                 }
               },
               child: const Text("Salva"),

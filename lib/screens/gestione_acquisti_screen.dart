@@ -355,8 +355,26 @@ class _DialogSelettoreProdotto extends StatefulWidget {
 class _DialogSelettoreProdottoState extends State<_DialogSelettoreProdotto> {
   String searchQuery = "";
   Prodotto? selectedProdotto;
-  final TextEditingController qtaController = TextEditingController();
+  final TextEditingController qtaController = TextEditingController(text: "0");
+  final FocusNode qtaFocus = FocusNode();
   final _formKey = GlobalKey<FormState>();
+
+  @override
+  void initState() {
+    super.initState();
+    qtaFocus.addListener(() {
+      if (qtaFocus.hasFocus && (qtaController.text == "0" || qtaController.text == "0.0")) {
+        qtaController.clear();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    qtaFocus.dispose();
+    qtaController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -420,13 +438,16 @@ class _DialogSelettoreProdottoState extends State<_DialogSelettoreProdotto> {
               const Divider(height: 30),
               TextFormField(
                 controller: qtaController,
+                focusNode: qtaFocus,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
                   labelText: "Quantità ricevuta (${selectedProdotto!.unitaMisura})",
                   border: const OutlineInputBorder(),
                 ),
                 validator: (v) {
-                  final numero = double.tryParse((v ?? '').trim().replaceAll(',', '.'));
+                  final val = (v ?? '').trim().replaceAll(',', '.');
+                  if (val.isEmpty) return "Inserisci una quantità valida";
+                  final numero = double.tryParse(val);
                   if (numero == null) return "Inserisci una quantità valida";
                   if (numero <= 0) return "La quantità deve essere maggiore di zero";
                   return null;

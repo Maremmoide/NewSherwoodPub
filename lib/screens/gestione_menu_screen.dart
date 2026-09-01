@@ -319,6 +319,14 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
   Widget _dialogMenu(BuildContext context, CollectionReference catRef, {QueryDocumentSnapshot? piatto, required void Function(Map<String, dynamic>) onSave}) {
     final nomeController = TextEditingController(text: (piatto?.data() as Map?)?["nome"] as String? ?? "");
     final prezzoController = TextEditingController(text: (piatto?.data() as Map?)?["prezzo"]?.toString() ?? "0");
+    
+    final prezzoFocus = FocusNode();
+    prezzoFocus.addListener(() {
+      if (prezzoFocus.hasFocus && (prezzoController.text == "0" || prezzoController.text == "0.0")) {
+        prezzoController.clear();
+      }
+    });
+
     final formKey = GlobalKey<FormState>();
     String catId = (piatto?.data() as Map?)?["categoriaId"] as String? ?? "";
     String catNome = (piatto?.data() as Map?)?["categoriaNome"] as String? ?? "";
@@ -375,10 +383,13 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
                 const SizedBox(height: 15),
                 TextFormField(
                     controller: prezzoController,
+                    focusNode: prezzoFocus,
                     decoration: const InputDecoration(labelText: "Prezzo Vendita (€)", border: OutlineInputBorder()),
                     keyboardType: TextInputType.number,
                     validator: (v) {
-                      final numero = double.tryParse((v ?? '').trim().replaceAll(',', '.'));
+                      final val = (v ?? '').trim().replaceAll(',', '.');
+                      if (val.isEmpty) return "Inserisci un prezzo";
+                      final numero = double.tryParse(val);
                       if (numero == null) return "Inserisci un prezzo valido";
                       if (numero <= 0) return "Il prezzo deve essere maggiore di zero";
                       return null;
@@ -525,12 +536,23 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
   }
 
   Future<double?> _askPeso(BuildContext context, String nome, String um) async {
-    final c = TextEditingController();
+    final c = TextEditingController(text: "0");
+    final f = FocusNode();
+    f.addListener(() {
+      if (f.hasFocus && (c.text == "0" || c.text == "0.0")) c.clear();
+    });
+
     return showDialog<double>(
       context: context,
       builder: (_) => AlertDialog(
         title: Text("Quantità per $nome"),
-        content: TextField(controller: c, decoration: InputDecoration(labelText: "Quantità in $um"), keyboardType: TextInputType.number, autofocus: true),
+        content: TextField(
+          controller: c, 
+          focusNode: f,
+          decoration: InputDecoration(labelText: "Quantità in $um"), 
+          keyboardType: const TextInputType.numberWithOptions(decimal: true), 
+          autofocus: true,
+        ),
         actions: [ElevatedButton(onPressed: () => Navigator.pop(context, double.tryParse(c.text.replaceAll(',', '.'))), child: const Text("OK"))],
       ),
     );

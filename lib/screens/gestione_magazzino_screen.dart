@@ -32,6 +32,12 @@ class _GestioneMagazzinoScreenState extends State<GestioneMagazzinoScreen> {
   // ==================== LOGICA MODIFICA STOCK ====================
   void _mostraDialogModificaStock(String docId, String nome, double stockAttuale, String unita) {
     final controller = TextEditingController(text: stockAttuale.toString());
+    final f = FocusNode();
+    f.addListener(() {
+      if (f.hasFocus && (controller.text == "0" || controller.text == "0.0")) {
+        controller.clear();
+      }
+    });
 
     showDialog<void>(
       context: context,
@@ -39,11 +45,13 @@ class _GestioneMagazzinoScreenState extends State<GestioneMagazzinoScreen> {
         title: Text("Aggiorna $nome"),
         content: TextField(
           controller: controller,
+          focusNode: f,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: InputDecoration(
             labelText: "Nuova quantità ($unita)",
             suffixText: unita,
           ),
+          autofocus: true,
         ),
         actions: [
           TextButton(
