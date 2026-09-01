@@ -4,15 +4,49 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:intl/intl.dart';
 import '../core/constants.dart';
+import 'statistiche_confronto_screen.dart';
 
-class StatisticheScreen extends StatefulWidget {
+class StatisticheScreen extends StatelessWidget {
   const StatisticheScreen({super.key});
 
   @override
-  State<StatisticheScreen> createState() => _StatisticheScreenState();
+  Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+        appBar: AppBar(
+          title: const Text("Statistiche Sherwood", style: TextStyle(fontWeight: FontWeight.bold)),
+          centerTitle: true,
+          bottom: const TabBar(
+            tabs: [
+              Tab(text: "Panoramica", icon: Icon(Icons.analytics_outlined)),
+              Tab(text: "Confronto", icon: Icon(Icons.compare_arrows)),
+            ],
+            indicatorColor: Colors.blue,
+            labelColor: Colors.blue,
+            unselectedLabelColor: Colors.grey,
+          ),
+        ),
+        body: const TabBarView(
+          children: [
+            _StatistichePanoramicaView(),
+            StatisticheConfrontoScreen(),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
-class _StatisticheScreenState extends State<StatisticheScreen> {
+class _StatistichePanoramicaView extends StatefulWidget {
+  const _StatistichePanoramicaView();
+
+  @override
+  State<_StatistichePanoramicaView> createState() => _StatistichePanoramicaViewState();
+}
+
+class _StatistichePanoramicaViewState extends State<_StatistichePanoramicaView> {
   String filtroTempo = "Oggi";
   String filtroCategoria = "Tutte";
   DateTimeRange? customRange;
@@ -29,7 +63,6 @@ class _StatisticheScreenState extends State<StatisticheScreen> {
   }
 
   void _fetchInitialData() {
-    // 1. Categorie
     FirebaseFirestore.instance.collection(AppConstants.colCategorie).orderBy("nome").snapshots().listen((snap) {
       if (mounted) {
         setState(() {
@@ -40,7 +73,6 @@ class _StatisticheScreenState extends State<StatisticheScreen> {
       }
     });
 
-    // 2. Mappa Pane di Default dal Menù
     FirebaseFirestore.instance.collection(AppConstants.colMenu).get().then((snap) {
       final Map<String, String> breadMap = {};
       for (var doc in snap.docs) {
@@ -66,17 +98,14 @@ class _StatisticheScreenState extends State<StatisticheScreen> {
   String _getFinalBreadCategory(String productName, List<dynamic> notes) {
     String currentBread = _defaultBreadMap[productName] ?? "Altri";
 
-    // Controlliamo le note per eventuali sostituzioni
     for (var noteRaw in notes) {
       final note = (noteRaw as String).toLowerCase();
-      // Se c'è un'aggiunta di un tipo di pane, vince sulla base
       if (note.startsWith("+")) {
         if (note.contains("bun")) return "Pane Bun";
         if (note.contains("sherwood")) return "Pane Sherwood";
         if (note.contains("hot dog")) return "Panino Hot Dog";
         if (note.contains("no glutine") || note.contains("senza glutine")) return "Panino No glutine";
       }
-      // Se c'è una rimozione del pane attuale e non ci sono ancora aggiunte rilevate
       if (note.startsWith("no ") || note.startsWith("senza ")) {
         if (note.contains(currentBread.toLowerCase().replaceAll("pane ", "").replaceAll("panino ", ""))) {
           currentBread = "Altri";
@@ -122,14 +151,191 @@ class _StatisticheScreenState extends State<StatisticheScreen> {
     final inizio = _getInizioPeriodo();
     final fine = _getFinePeriodo();
 
-    return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      appBar: AppBar(
-        title: const Text("Analisi Business", style: TextStyle(fontWeight: FontWeight.bold)),
-        centerTitle: true,
-        actions: [
+    return Column(
+      children: [
+        _buildFiltroTempo(),
+        _buildFiltroCategoria(categorieGlobali),
+        Expanded(
+          child: StreamBuilder<QuerySnapshot>(
+            stream: FirebaseFirestore.instance
+                .collection(AppConstants.colVendite)
+                .where("data", isGreaterThanOrEqualTo: Timestamp.fromDate(inizio))
+                .where("data", isLessThan: Timestamp.fromDate(fine))
+                .snapshots(),
+            builder: (context, snapshot) {
+              if (snapshot.hasError) return const Center(child: Text("Errore nel caricamento dati"));
+              if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
+
+              final docs = snapshot.data!.docs;
+              if (docs.isEmpty) return _buildEmptyState();
+
+              double totalRevenue = 0;
+              double totalCost = 0;
+              int totalOrders = 0;
+              double revenueFood = 0;
+              double profitFood = 0;
+              double revenueDrink = 0;
+              double profitDrink = 0;
+
+              Map<int, double> hourlyRevenue = {};
+              Map<int, double> weeklyRevenue = {};
+              Map<String, Map<String, Map<String, dynamic>>> groupedProductStats = {};
+
+              for (var doc in docs) {
+                final data = doc.data() as Map<String, dynamic>;
+                final rawData = data["data"];
+                DateTime timestamp;
+                if (rawData is Timestamp) {
+                  timestamp = rawData.toDate();
+                } else if (rawData is String && rawData.isNotEmpty) {
+                  timestamp = DateTime.parse(rawData);
+                } else {
+                  timestamp = DateTime.now();
+                }
+
+                final items = List<Map<String, dynamic>>.from(data["items"] as Iterable? ?? []);
+                final double docTotale = ((data["totaleIncassato"] ?? 0.0) as num).toDouble();
+
+                hourlyRevenue[timestamp.hour] = (hourlyRevenue[timestamp.hour] ?? 0.0) + docTotale;
+                weeklyRevenue[timestamp.weekday] = (weeklyRevenue[timestamp.weekday] ?? 0.0) + docTotale;
+
+                bool matchCategory = false;
+                double docRevenueCalculated = 0.0;
+                double docCostCalculated = 0.0;
+
+                for (var item in items) {
+                  final cat = (item["categoria"] as String?) ?? "Senza Categoria";
+                  if (filtroCategoria != "Tutte" && filtroCategoria != cat) continue;
+
+                  matchCategory = true;
+                  final nome = (item["nome"] as String?) ?? "N/A";
+                  final qty = (item["qty"] ?? 0) as int;
+                  final double price = ((item["prezzo"] ?? 0.0) as num).toDouble();
+                  final double cost = ((item["costoProduzione"] ?? 0.0) as num).toDouble();
+                  final type = (item["tipologia"] as String?) ?? "food";
+                  final notes = (item["note"] as List?) ?? [];
+
+                  final double itemRevenue = price * qty;
+                  final double itemCost = cost * qty;
+                  final double itemProfit = itemRevenue - itemCost;
+
+                  docRevenueCalculated += itemRevenue;
+                  docCostCalculated += itemCost;
+
+                  if (type == "food") {
+                    revenueFood += itemRevenue;
+                    profitFood += itemProfit;
+                  } else {
+                    revenueDrink += itemRevenue;
+                    profitDrink += itemProfit;
+                  }
+
+                  String groupKey = "Standard";
+                  if (cat.toLowerCase() == "panini") {
+                    groupKey = _getFinalBreadCategory(nome, notes);
+                  }
+
+                  if (!groupedProductStats.containsKey(groupKey)) {
+                    groupedProductStats[groupKey] = {};
+                  }
+                  
+                  if (!groupedProductStats[groupKey]!.containsKey(nome)) {
+                    groupedProductStats[groupKey]![nome] = {
+                      "qty": 0,
+                      "revenue": 0.0,
+                      "profit": 0.0,
+                      "cost": 0.0,
+                    };
+                  }
+                  
+                  final pStat = groupedProductStats[groupKey]![nome]!;
+                  pStat["qty"] = (pStat["qty"] as int) + qty;
+                  pStat["revenue"] = (pStat["revenue"] as double) + itemRevenue;
+                  pStat["profit"] = (pStat["profit"] as double) + itemProfit;
+                  pStat["cost"] = (pStat["cost"] as double) + itemCost;
+                }
+
+                if (matchCategory) {
+                  totalOrders++;
+                  if (filtroCategoria == "Tutte") {
+                    totalRevenue += docTotale;
+                    totalCost += docCostCalculated;
+                  } else {
+                    totalRevenue += docRevenueCalculated;
+                    totalCost += docCostCalculated;
+                  }
+                }
+              }
+
+              final totalProfit = totalRevenue - totalCost;
+              final avgTicket = totalOrders > 0 ? totalRevenue / totalOrders : 0.0;
+              final marginPercent = totalRevenue > 0 ? (totalProfit / totalRevenue) * 100 : 0.0;
+
+              Map<String, Map<String, dynamic>> flatProductStats = {};
+              groupedProductStats.forEach((group, items) {
+                items.forEach((nome, stats) {
+                  if (!flatProductStats.containsKey(nome)) {
+                    flatProductStats[nome] = Map.from(stats);
+                  } else {
+                    flatProductStats[nome]!["qty"] = (flatProductStats[nome]!["qty"] as int) + (stats["qty"] as int);
+                    flatProductStats[nome]!["revenue"] = (flatProductStats[nome]!["revenue"] as double) + (stats["revenue"] as double);
+                    flatProductStats[nome]!["profit"] = (flatProductStats[nome]!["profit"] as double) + (stats["profit"] as double);
+                    flatProductStats[nome]!["cost"] = (flatProductStats[nome]!["cost"] as double) + (stats["cost"] as double);
+                  }
+                });
+              });
+
+              return ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  _buildMainDashboard(totalRevenue, totalProfit, marginPercent, totalOrders, avgTicket),
+                  const SizedBox(height: 20),
+                  _buildFoodDrinkSplit(revenueFood, profitFood, revenueDrink, profitDrink),
+                  const SizedBox(height: 30),
+                  _sectionTitle("Trend Temporali"),
+                  _buildTrendCharts(weeklyRevenue, hourlyRevenue),
+                  const SizedBox(height: 30),
+                  _sectionTitle("Classifiche Prodotti"),
+                  _buildProductRankings(flatProductStats),
+                  const SizedBox(height: 30),
+                  _sectionTitle("Analisi Singolo Prodotto"),
+                  _buildSingleItemAnalysis(flatProductStats),
+                  const SizedBox(height: 30),
+                  _sectionTitle("Dettaglio Prodotti Ordinati"),
+                  _buildFullProductListGrouped(groupedProductStats),
+                  const SizedBox(height: 50),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFiltroTempo() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8.0, horizontal: 16.0),
+      child: Row(
+        children: [
+          Expanded(
+            child: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: "Oggi", label: Text("Oggi")),
+                ButtonSegment(value: "Settimana", label: Text("7G")),
+                ButtonSegment(value: "Mese", label: Text("Mese")),
+                ButtonSegment(value: "Tutto", label: Text("Tutto")),
+              ],
+              selected: {filtroTempo == "Personalizzato" ? "Tutto" : filtroTempo},
+              onSelectionChanged: (val) => setState(() {
+                filtroTempo = val.first;
+                customRange = null;
+              }),
+              showSelectedIcon: false,
+            ),
+          ),
           IconButton(
-            icon: const Icon(Icons.date_range),
+            icon: const Icon(Icons.date_range, color: Colors.blue),
             onPressed: () async {
               final picked = await showDateRangePicker(
                 context: context,
@@ -145,205 +351,6 @@ class _StatisticheScreenState extends State<StatisticheScreen> {
               }
             },
           )
-        ],
-      ),
-      body: Column(
-        children: [
-          _buildFiltroTempo(),
-          _buildFiltroCategoria(categorieGlobali),
-
-          Expanded(
-            child: StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance
-                  .collection(AppConstants.colVendite)
-                  .where("data", isGreaterThanOrEqualTo: Timestamp.fromDate(inizio))
-                  .where("data", isLessThan: Timestamp.fromDate(fine))
-                  .snapshots(),
-              builder: (context, snapshot) {
-                if (snapshot.hasError) return const Center(child: Text("Errore nel caricamento dati"));
-                if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
-
-                final docs = snapshot.data!.docs;
-                if (docs.isEmpty) return _buildEmptyState();
-
-                double totalRevenue = 0;
-                double totalCost = 0;
-                int totalOrders = 0;
-
-                double revenueFood = 0;
-                double profitFood = 0;
-                double revenueDrink = 0;
-                double profitDrink = 0;
-
-                Map<int, double> hourlyRevenue = {};
-                Map<int, double> weeklyRevenue = {};
-
-                // Map<Gruppo, Map<NomeProdotto, Statistiche>>
-                Map<String, Map<String, Map<String, dynamic>>> groupedProductStats = {};
-
-                for (var doc in docs) {
-                  final data = doc.data() as Map<String, dynamic>;
-                  
-                  final rawData = data["data"];
-                  DateTime timestamp;
-                  if (rawData is Timestamp) {
-                    timestamp = rawData.toDate();
-                  } else if (rawData is String && rawData.isNotEmpty) {
-                    timestamp = DateTime.parse(rawData);
-                  } else {
-                    timestamp = DateTime.now(); // Fallback
-                  }
-
-                  final items = List<Map<String, dynamic>>.from(data["items"] as Iterable? ?? []);
-                  final double docTotale = ((data["totaleIncassato"] ?? 0.0) as num).toDouble();
-
-                  hourlyRevenue[timestamp.hour] = (hourlyRevenue[timestamp.hour] ?? 0.0) + docTotale;
-                  weeklyRevenue[timestamp.weekday] = (weeklyRevenue[timestamp.weekday] ?? 0.0) + docTotale;
-
-                  bool matchCategory = false;
-                  double docRevenueCalculated = 0.0;
-                  double docCostCalculated = 0.0;
-
-                  for (var item in items) {
-                    final cat = (item["categoria"] as String?) ?? "Senza Categoria";
-                    if (filtroCategoria != "Tutte" && filtroCategoria != cat) continue;
-
-                    matchCategory = true;
-                    final nome = (item["nome"] as String?) ?? "N/A";
-                    final qty = (item["qty"] ?? 0) as int;
-                    final double price = ((item["prezzo"] ?? 0.0) as num).toDouble();
-                    final double cost = ((item["costoProduzione"] ?? 0.0) as num).toDouble();
-                    final type = (item["tipologia"] as String?) ?? "food";
-                    final notes = (item["note"] as List?) ?? [];
-
-                    final double itemRevenue = price * qty;
-                    final double itemCost = cost * qty;
-                    final double itemProfit = itemRevenue - itemCost;
-
-                    docRevenueCalculated += itemRevenue;
-                    docCostCalculated += itemCost;
-
-                    if (type == "food") {
-                      revenueFood += itemRevenue;
-                      profitFood += itemProfit;
-                    } else {
-                      revenueDrink += itemRevenue;
-                      profitDrink += itemProfit;
-                    }
-
-                    // Determiniamo il gruppo (solo per Panini, altrimenti "Default")
-                    String groupKey = "Standard";
-                    if (cat.toLowerCase() == "panini") {
-                      groupKey = _getFinalBreadCategory(nome, notes);
-                    }
-
-                    if (!groupedProductStats.containsKey(groupKey)) {
-                      groupedProductStats[groupKey] = {};
-                    }
-                    
-                    if (!groupedProductStats[groupKey]!.containsKey(nome)) {
-                      groupedProductStats[groupKey]![nome] = {
-                        "qty": 0,
-                        "revenue": 0.0,
-                        "profit": 0.0,
-                        "cost": 0.0,
-                      };
-                    }
-                    
-                    final pStat = groupedProductStats[groupKey]![nome]!;
-                    pStat["qty"] = (pStat["qty"] as int) + qty;
-                    pStat["revenue"] = (pStat["revenue"] as double) + itemRevenue;
-                    pStat["profit"] = (pStat["profit"] as double) + itemProfit;
-                    pStat["cost"] = (pStat["cost"] as double) + itemCost;
-                  }
-
-                  if (matchCategory) {
-                    totalOrders++;
-                    if (filtroCategoria == "Tutte") {
-                      totalRevenue += docTotale;
-                      totalCost += docCostCalculated;
-                    } else {
-                      totalRevenue += docRevenueCalculated;
-                      totalCost += docCostCalculated;
-                    }
-                  }
-                }
-
-                final totalProfit = totalRevenue - totalCost;
-                final avgTicket = totalOrders > 0 ? totalRevenue / totalOrders : 0.0;
-                final marginPercent = totalRevenue > 0 ? (totalProfit / totalRevenue) * 100 : 0.0;
-
-                // Per i ranking e l'analisi singola, usiamo una mappa piatta (sommiamo i gruppi)
-                Map<String, Map<String, dynamic>> flatProductStats = {};
-                groupedProductStats.forEach((group, items) {
-                  items.forEach((nome, stats) {
-                    if (!flatProductStats.containsKey(nome)) {
-                      flatProductStats[nome] = Map.from(stats);
-                    } else {
-                      flatProductStats[nome]!["qty"] = (flatProductStats[nome]!["qty"] as int) + (stats["qty"] as int);
-                      flatProductStats[nome]!["revenue"] = (flatProductStats[nome]!["revenue"] as double) + (stats["revenue"] as double);
-                      flatProductStats[nome]!["profit"] = (flatProductStats[nome]!["profit"] as double) + (stats["profit"] as double);
-                      flatProductStats[nome]!["cost"] = (flatProductStats[nome]!["cost"] as double) + (stats["cost"] as double);
-                    }
-                  });
-                });
-
-                return ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    _buildMainDashboard(totalRevenue, totalProfit, marginPercent, totalOrders, avgTicket),
-                    const SizedBox(height: 20),
-                    _buildFoodDrinkSplit(revenueFood, profitFood, revenueDrink, profitDrink),
-                    const SizedBox(height: 30),
-                    _sectionTitle("Trend Temporali"),
-                    _buildTrendCharts(weeklyRevenue, hourlyRevenue),
-                    const SizedBox(height: 30),
-                    _sectionTitle("Classifiche Prodotti"),
-                    _buildProductRankings(flatProductStats),
-                    const SizedBox(height: 30),
-                    _sectionTitle("Analisi Singolo Prodotto"),
-                    _buildSingleItemAnalysis(flatProductStats),
-                    const SizedBox(height: 30),
-                    _sectionTitle("Dettaglio Prodotti Ordinati"),
-                    _buildFullProductListGrouped(groupedProductStats),
-                    const SizedBox(height: 50),
-                  ],
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFiltroTempo() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8.0, horizontal: 16.0),
-      child: Column(
-        children: [
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: "Oggi", label: Text("Oggi")),
-              ButtonSegment(value: "Settimana", label: Text("7 Giorni")),
-              ButtonSegment(value: "Mese", label: Text("Mese")),
-              ButtonSegment(value: "Tutto", label: Text("Tutto")),
-            ],
-            selected: {filtroTempo == "Personalizzato" ? "Tutto" : filtroTempo},
-            onSelectionChanged: (val) => setState(() {
-              filtroTempo = val.first;
-              customRange = null;
-            }),
-            showSelectedIcon: false,
-          ),
-          if (filtroTempo == "Personalizzato" && customRange != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8.0),
-              child: Text(
-                "Dal ${DateFormat('dd/MM').format(customRange!.start)} al ${DateFormat('dd/MM').format(customRange!.end)}",
-                style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.blue),
-              ),
-            ),
         ],
       ),
     );
@@ -720,7 +727,6 @@ class _StatisticheScreenState extends State<StatisticheScreen> {
   Widget _buildFullProductListGrouped(Map<String, Map<String, Map<String, dynamic>>> groupedStats) {
     if (groupedStats.isEmpty) return const SizedBox.shrink();
 
-    // Caso 1: Nessun filtro (Tutte) -> Mostriamo tutto in un'unica tabella senza riga totale
     if (filtroCategoria == "Tutte") {
       final Map<String, Map<String, dynamic>> everything = {};
       groupedStats.forEach((_, products) {
@@ -737,7 +743,6 @@ class _StatisticheScreenState extends State<StatisticheScreen> {
       return _buildTableForGroup("Tutti i Prodotti", everything, showTotal: false);
     }
 
-    // Caso 2: Filtro Panini -> Tabelle divise per tipo di pane con totali
     if (filtroCategoria.toLowerCase() == "panini") {
       final groups = groupedStats.keys.toList()..sort();
       return Column(
@@ -750,7 +755,6 @@ class _StatisticheScreenState extends State<StatisticheScreen> {
       );
     }
 
-    // Caso 3: Qualsiasi altra categoria -> Tabella singola con riga totale
     return _buildTableForGroup("Prodotti", groupedStats["Standard"] ?? {}, showTotal: true);
   }
 
@@ -787,7 +791,6 @@ class _StatisticheScreenState extends State<StatisticheScreen> {
           ),
           child: Column(
             children: [
-              // Header Tabella
               Container(
                 padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
                 decoration: BoxDecoration(
@@ -804,7 +807,6 @@ class _StatisticheScreenState extends State<StatisticheScreen> {
                 ),
               ),
 
-              // Riga Totale Gruppo
               if (showTotal)
                 Container(
                   padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
@@ -835,7 +837,6 @@ class _StatisticheScreenState extends State<StatisticheScreen> {
                   ),
                 ),
 
-              // Lista Prodotti nel gruppo
               ...sortedItems.map((e) {
                 final data = e.value;
                 return Container(

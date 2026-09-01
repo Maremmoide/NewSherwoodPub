@@ -82,7 +82,10 @@ class _ImpostazioniStampantiScreenState extends State<ImpostazioniStampantiScree
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text("Impostazioni Stampanti")),
+      appBar: AppBar(
+        title: const Text("Impostazioni Stampanti", style: TextStyle(fontWeight: FontWeight.bold)),
+        centerTitle: true,
+      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : SafeArea(

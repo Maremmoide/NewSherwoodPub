@@ -112,7 +112,8 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text("Gestione Menù"),
+        title: const Text("Gestione Menù", style: TextStyle(fontWeight: FontWeight.bold)),
+        centerTitle: true,
         actions: [
           IconButton(
             icon: const Icon(Icons.auto_fix_high), 
@@ -217,30 +218,43 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
         final piatti = snapshot.data!.docs.where((p) =>
             p['nome'].toString().toLowerCase().contains(_searchQuery.toLowerCase())).toList();
 
-        return ListView.builder(
-          padding: const EdgeInsets.only(bottom: 80),
+        return ListView.separated(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
           itemCount: piatti.length,
+          separatorBuilder: (_, __) => const SizedBox(height: 8),
           itemBuilder: (context, index) {
             final p = piatti[index];
             final data = p.data() as Map<String, dynamic>;
             final margin = ((data["prezzo"] as num? ?? 0).toDouble()) - ((data["costoProduzione"] as num? ?? 0).toDouble());
 
-            final tipo = data["tipologia"] ?? "Manca Tipologia";
+            final tipo = data["tipologia"] ?? "food";
+            final scheme = Theme.of(context).colorScheme;
+            final avatarColor = tipo == "food" ? scheme.primaryContainer : scheme.secondaryContainer;
+            final iconColor = tipo == "food" ? scheme.onPrimaryContainer : scheme.onSecondaryContainer;
 
-            return ListTile(
-              title: Text(data["nome"] as String, style: const TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: Text("Prezzo: €${data["prezzo"]} | Margine: €${margin.toStringAsFixed(2)} | Tipo: $tipo"),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(icon: const Icon(Icons.edit), onPressed: () => _openPiattoDialog(context, FirebaseFirestore.instance.collection(AppConstants.colCategorie), menuRef, piatto: p)),
-                  IconButton(
-                    icon: const Icon(Icons.delete, color: Colors.red),
-                    onPressed: () => _confermaEliminazionePiatto(context, p), 
-                  ),
-                ],
+            return Card(
+              margin: EdgeInsets.zero,
+              child: ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                leading: CircleAvatar(
+                  backgroundColor: avatarColor,
+                  foregroundColor: iconColor,
+                  child: Icon(tipo == "food" ? Icons.restaurant : Icons.local_bar),
+                ),
+                title: Text(data["nome"] as String, style: const TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Text("Prezzo: €${data["prezzo"]} | Margine: €${margin.toStringAsFixed(2)}"),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(icon: const Icon(Icons.edit_outlined), onPressed: () => _openPiattoDialog(context, FirebaseFirestore.instance.collection(AppConstants.colCategorie), menuRef, piatto: p)),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, color: Colors.red),
+                      onPressed: () => _confermaEliminazionePiatto(context, p), 
+                    ),
+                  ],
+                ),
+                onTap: () => _showRiepilogo(context, p),
               ),
-              onTap: () => _showRiepilogo(context, p),
             );
           },
         );
@@ -305,6 +319,7 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
   Widget _dialogMenu(BuildContext context, CollectionReference catRef, {QueryDocumentSnapshot? piatto, required void Function(Map<String, dynamic>) onSave}) {
     final nomeController = TextEditingController(text: (piatto?.data() as Map?)?["nome"] as String? ?? "");
     final prezzoController = TextEditingController(text: (piatto?.data() as Map?)?["prezzo"]?.toString() ?? "0");
+    final formKey = GlobalKey<FormState>();
     String catId = (piatto?.data() as Map?)?["categoriaId"] as String? ?? "";
     String catNome = (piatto?.data() as Map?)?["categoriaNome"] as String? ?? "";
     String catTipologia = (piatto?.data() as Map?)?["tipologia"] as String? ?? "food";
@@ -328,9 +343,13 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
                 IconButton(
                     icon: const Icon(Icons.check),
                     onPressed: () {
+                      // FIX: prima non c'era alcun controllo — si poteva
+                      // salvare un piatto senza nome o con un prezzo non
+                      // numerico (silenziosamente diventava 0).
+                      if (!(formKey.currentState?.validate() ?? false)) return;
                       onSave({
-                        "nome": nomeController.text,
-                        "prezzo": double.tryParse(prezzoController.text) ?? 0,
+                        "nome": nomeController.text.trim(),
+                        "prezzo": double.parse(prezzoController.text.trim().replaceAll(',', '.')),
                         "categoriaId": catId,
                         "categoriaNome": catNome,
                         "tipologia": catTipologia, 
@@ -343,18 +362,27 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
                 )
               ],
             ),
-            body: ListView(
+            body: Form(
+              key: formKey,
+              child: ListView(
               padding: const EdgeInsets.all(20),
               children: [
-                TextField(
+                TextFormField(
                     controller: nomeController,
-                    decoration: const InputDecoration(labelText: "Nome Piatto", border: OutlineInputBorder())
+                    decoration: const InputDecoration(labelText: "Nome Piatto", border: OutlineInputBorder()),
+                    validator: (v) => (v == null || v.trim().isEmpty) ? "Il nome è obbligatorio" : null,
                 ),
                 const SizedBox(height: 15),
-                TextField(
+                TextFormField(
                     controller: prezzoController,
                     decoration: const InputDecoration(labelText: "Prezzo Vendita (€)", border: OutlineInputBorder()),
-                    keyboardType: TextInputType.number
+                    keyboardType: TextInputType.number,
+                    validator: (v) {
+                      final numero = double.tryParse((v ?? '').trim().replaceAll(',', '.'));
+                      if (numero == null) return "Inserisci un prezzo valido";
+                      if (numero <= 0) return "Il prezzo deve essere maggiore di zero";
+                      return null;
+                    },
                 ),
                 const SizedBox(height: 20),
                 StreamBuilder<QuerySnapshot>(
@@ -376,6 +404,7 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
                       }).toList(),
                       onChanged: (v) => setState(() => catId = v ?? ""),
                       decoration: const InputDecoration(labelText: "Categoria", border: OutlineInputBorder()),
+                      validator: (v) => (v == null || v.isEmpty) ? "Seleziona una categoria" : null,
                     );
                   },
                 ),
@@ -414,6 +443,7 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
                 }),
                 const SizedBox(height: 50),
               ],
+              ),
             ),
           ),
         ),

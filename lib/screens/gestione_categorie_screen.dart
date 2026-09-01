@@ -11,7 +11,10 @@ class GestioneCategorieScreen extends StatelessWidget {
     final categorieRef = FirebaseFirestore.instance.collection(AppConstants.colCategorie).orderBy("posizione");
 
     return Scaffold(
-      appBar: AppBar(title: const Text("Gestione Categorie")),
+      appBar: AppBar(
+        title: const Text("Gestione Categorie", style: TextStyle(fontWeight: FontWeight.bold)),
+        centerTitle: true,
+      ),
       body: SafeArea(
         child: StreamBuilder<QuerySnapshot>(
           stream: categorieRef.snapshots(),
@@ -19,38 +22,40 @@ class GestioneCategorieScreen extends StatelessWidget {
             if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
             final categorie = snapshot.data!.docs;
 
-            return ListView.builder(
-              padding: const EdgeInsets.only(bottom: 80),
+            return ListView.separated(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
               itemCount: categorie.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 8),
               itemBuilder: (context, index) {
                 final c = categorie[index];
                 final data = c.data() as Map<String, dynamic>;
                 final String tipo = (data["tipologia"] as String?) ?? "food";
                 final int pos = (data["posizione"] as int?) ?? 0;
+                
+                final scheme = Theme.of(context).colorScheme;
+                final avatarColor = tipo == "food" ? scheme.primaryContainer : scheme.secondaryContainer;
+                final iconColor = tipo == "food" ? scheme.onPrimaryContainer : scheme.onSecondaryContainer;
 
                 return Card(
-                  margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  margin: EdgeInsets.zero,
                   child: ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                     leading: CircleAvatar(
-                      backgroundColor: tipo == "food"
-                          ? Colors.orange.withValues(alpha: 0.2)
-                          : Colors.blue.withValues(alpha: 0.2),
-                      child: Text("$pos",
-                          style: TextStyle(
-                              color: tipo == "food" ? Colors.orange : Colors.blue,
-                              fontWeight: FontWeight.bold)),
+                      backgroundColor: avatarColor,
+                      foregroundColor: iconColor,
+                      child: Text("$pos", style: const TextStyle(fontWeight: FontWeight.bold)),
                     ),
-                    title: Text(data["nome"] as String, style: const TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: Text("Tipologia: ${tipo.toUpperCase()}"),
+                    title: Text(data["nome"] as String, style: const TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: Text("Settore: ${tipo.toUpperCase()}"),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         IconButton(
-                          icon: const Icon(Icons.edit, color: Colors.grey),
+                          icon: const Icon(Icons.edit_outlined),
                           onPressed: () => _apriDialog(context, doc: c),
                         ),
                         IconButton(
-                          icon: const Icon(Icons.delete, color: Colors.redAccent),
+                          icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
                           onPressed: () => _confermaEliminazione(context, c),
                         ),
                       ],
@@ -111,6 +116,7 @@ class _CategoriaEditDialogState extends State<CategoriaEditDialog> {
   late TextEditingController _nomeController;
   late String _tipologia;
   bool _isSaving = false;
+  final _formKey = GlobalKey<FormState>();
 
   @override
   void initState() {
@@ -127,7 +133,9 @@ class _CategoriaEditDialogState extends State<CategoriaEditDialog> {
   }
 
   Future<void> _salva() async {
-    if (_nomeController.text.trim().isEmpty) return;
+    // FIX: prima un nome vuoto faceva solo tornare la funzione senza alcun
+    // avviso — il pulsante "Salva" sembrava semplicemente non fare niente.
+    if (!(_formKey.currentState?.validate() ?? false)) return;
 
     setState(() => _isSaving = true);
     final ref = FirebaseFirestore.instance.collection(AppConstants.colCategorie);
@@ -177,13 +185,16 @@ class _CategoriaEditDialogState extends State<CategoriaEditDialog> {
       title: Text(widget.doc == null ? "Nuova Categoria" : "Modifica Categoria"),
       content: _isSaving
           ? const SizedBox(height: 100, child: Center(child: CircularProgressIndicator()))
-          : Column(
+          : Form(
+        key: _formKey,
+        child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          TextField(
+          TextFormField(
             controller: _nomeController,
             decoration: const InputDecoration(labelText: "Nome Categoria"),
             textCapitalization: TextCapitalization.sentences,
+            validator: (v) => (v == null || v.trim().isEmpty) ? "Il nome è obbligatorio" : null,
           ),
           const SizedBox(height: 20),
           DropdownButtonFormField<String>(
@@ -196,6 +207,7 @@ class _CategoriaEditDialogState extends State<CategoriaEditDialog> {
             onChanged: (val) => setState(() => _tipologia = val ?? "food"),
           ),
         ],
+        ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text("Annulla")),

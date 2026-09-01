@@ -1,0 +1,523 @@
+diff --git a/lib/core/app_theme.dart b/lib/core/app_theme.dart
+index 5713bfc..8e4d8fd 100644
+--- a/lib/core/app_theme.dart
++++ b/lib/core/app_theme.dart
+@@ -1,4 +1,5 @@
+ import 'package:flutter/material.dart';
++import 'package:google_fonts/google_fonts.dart';
+ 
+ /// Sistema di temi centralizzato dell'app, basato sui colori REALI del brand
+ /// Sherwood Pub — estratti per frequenza pixel da assets/icon/app_icon.png e
+@@ -36,15 +37,31 @@ class AppTheme {
+       );
+ 
+   static ThemeData _base(ColorScheme scheme) {
++    // Oswald (Google Fonts) solo sui testi "grandi" — titoli, intestazioni,
++    // numeri in evidenza — per richiamare il carattere bold/condensato del
++    // wordmark del logo. Testo di corpo/etichette resta sul font di sistema:
++    // un'intera app in maiuscolo condensato rallenterebbe la lettura veloce
++    // di chi lavora al banco.
++    final TextTheme testoBase = ThemeData(brightness: scheme.brightness).textTheme;
++    final TextTheme testoConBrand = testoBase.copyWith(
++      displayLarge: GoogleFonts.oswald(textStyle: testoBase.displayLarge, fontWeight: FontWeight.w600),
++      displayMedium: GoogleFonts.oswald(textStyle: testoBase.displayMedium, fontWeight: FontWeight.w600),
++      headlineLarge: GoogleFonts.oswald(textStyle: testoBase.headlineLarge, fontWeight: FontWeight.w600),
++      headlineMedium: GoogleFonts.oswald(textStyle: testoBase.headlineMedium, fontWeight: FontWeight.w600),
++      titleLarge: GoogleFonts.oswald(textStyle: testoBase.titleLarge, fontWeight: FontWeight.w500),
++    );
++
+     return ThemeData(
+       useMaterial3: true,
+       colorScheme: scheme,
++      textTheme: testoConBrand,
+       scaffoldBackgroundColor: scheme.surface,
+-      appBarTheme: const AppBarTheme(
++      appBarTheme: AppBarTheme(
+         backgroundColor: brandGreen,
+         foregroundColor: Colors.white,
+         centerTitle: true,
+         elevation: 0,
++        titleTextStyle: GoogleFonts.oswald(fontSize: 20, fontWeight: FontWeight.w600, color: Colors.white),
+       ),
+       cardTheme: CardThemeData(
+         elevation: 1,
+diff --git a/lib/screens/gestione_acquisti_screen.dart b/lib/screens/gestione_acquisti_screen.dart
+index 024cea9..1c3a0eb 100644
+--- a/lib/screens/gestione_acquisti_screen.dart
++++ b/lib/screens/gestione_acquisti_screen.dart
+@@ -353,6 +353,7 @@ class _DialogSelettoreProdottoState extends State<_DialogSelettoreProdotto> {
+   String searchQuery = "";
+   Prodotto? selectedProdotto;
+   final TextEditingController qtaController = TextEditingController();
++  final _formKey = GlobalKey<FormState>();
+ 
+   @override
+   Widget build(BuildContext context) {
+@@ -360,7 +361,9 @@ class _DialogSelettoreProdottoState extends State<_DialogSelettoreProdotto> {
+       title: const Text("Seleziona Prodotto"),
+       content: SizedBox(
+         width: 500,
+-        child: Column(
++        child: Form(
++          key: _formKey,
++          child: Column(
+           mainAxisSize: MainAxisSize.min,
+           children: [
+             TextField(
+@@ -412,24 +415,33 @@ class _DialogSelettoreProdottoState extends State<_DialogSelettoreProdotto> {
+             ),
+             if (selectedProdotto != null) ...[
+               const Divider(height: 30),
+-              TextField(
++              TextFormField(
+                 controller: qtaController,
+                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                 decoration: InputDecoration(
+                   labelText: "Quantità ricevuta (${selectedProdotto!.unitaMisura})",
+                   border: const OutlineInputBorder(),
+                 ),
++                validator: (v) {
++                  final numero = double.tryParse((v ?? '').trim().replaceAll(',', '.'));
++                  if (numero == null) return "Inserisci una quantità valida";
++                  if (numero <= 0) return "La quantità deve essere maggiore di zero";
++                  return null;
++                },
+               ),
+             ]
+           ],
++          ),
+         ),
+       ),
+       actions: [
+         TextButton(onPressed: () => Navigator.pop(context), child: const Text("CHIUDI")),
+         ElevatedButton(
+           onPressed: (selectedProdotto == null) ? null : () {
+-            final double qta = double.tryParse(qtaController.text.replaceAll(',', '.')) ?? 0;
+-            if (qta <= 0) return;
++            // FIX: prima una quantità non valida faceva solo tornare la
++            // funzione — il pulsante "AGGIUNGI" sembrava non rispondere.
++            if (!(_formKey.currentState?.validate() ?? false)) return;
++            final double qta = double.parse(qtaController.text.trim().replaceAll(',', '.'));
+ 
+             Navigator.pop(context, AcquistoItem(
+               nome: selectedProdotto!.nome,
+diff --git a/lib/screens/gestione_categorie_screen.dart b/lib/screens/gestione_categorie_screen.dart
+index 14e9d6c..3841fc6 100644
+--- a/lib/screens/gestione_categorie_screen.dart
++++ b/lib/screens/gestione_categorie_screen.dart
+@@ -111,6 +111,7 @@ class _CategoriaEditDialogState extends State<CategoriaEditDialog> {
+   late TextEditingController _nomeController;
+   late String _tipologia;
+   bool _isSaving = false;
++  final _formKey = GlobalKey<FormState>();
+ 
+   @override
+   void initState() {
+@@ -127,7 +128,9 @@ class _CategoriaEditDialogState extends State<CategoriaEditDialog> {
+   }
+ 
+   Future<void> _salva() async {
+-    if (_nomeController.text.trim().isEmpty) return;
++    // FIX: prima un nome vuoto faceva solo tornare la funzione senza alcun
++    // avviso — il pulsante "Salva" sembrava semplicemente non fare niente.
++    if (!(_formKey.currentState?.validate() ?? false)) return;
+ 
+     setState(() => _isSaving = true);
+     final ref = FirebaseFirestore.instance.collection(AppConstants.colCategorie);
+@@ -177,13 +180,16 @@ class _CategoriaEditDialogState extends State<CategoriaEditDialog> {
+       title: Text(widget.doc == null ? "Nuova Categoria" : "Modifica Categoria"),
+       content: _isSaving
+           ? const SizedBox(height: 100, child: Center(child: CircularProgressIndicator()))
+-          : Column(
++          : Form(
++        key: _formKey,
++        child: Column(
+         mainAxisSize: MainAxisSize.min,
+         children: [
+-          TextField(
++          TextFormField(
+             controller: _nomeController,
+             decoration: const InputDecoration(labelText: "Nome Categoria"),
+             textCapitalization: TextCapitalization.sentences,
++            validator: (v) => (v == null || v.trim().isEmpty) ? "Il nome è obbligatorio" : null,
+           ),
+           const SizedBox(height: 20),
+           DropdownButtonFormField<String>(
+@@ -196,6 +202,7 @@ class _CategoriaEditDialogState extends State<CategoriaEditDialog> {
+             onChanged: (val) => setState(() => _tipologia = val ?? "food"),
+           ),
+         ],
++        ),
+       ),
+       actions: [
+         TextButton(onPressed: () => Navigator.pop(context), child: const Text("Annulla")),
+diff --git a/lib/screens/gestione_menu_screen.dart b/lib/screens/gestione_menu_screen.dart
+index 51441ca..8411fe6 100644
+--- a/lib/screens/gestione_menu_screen.dart
++++ b/lib/screens/gestione_menu_screen.dart
+@@ -305,6 +305,7 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
+   Widget _dialogMenu(BuildContext context, CollectionReference catRef, {QueryDocumentSnapshot? piatto, required void Function(Map<String, dynamic>) onSave}) {
+     final nomeController = TextEditingController(text: (piatto?.data() as Map?)?["nome"] as String? ?? "");
+     final prezzoController = TextEditingController(text: (piatto?.data() as Map?)?["prezzo"]?.toString() ?? "0");
++    final formKey = GlobalKey<FormState>();
+     String catId = (piatto?.data() as Map?)?["categoriaId"] as String? ?? "";
+     String catNome = (piatto?.data() as Map?)?["categoriaNome"] as String? ?? "";
+     String catTipologia = (piatto?.data() as Map?)?["tipologia"] as String? ?? "food";
+@@ -328,9 +329,13 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
+                 IconButton(
+                     icon: const Icon(Icons.check),
+                     onPressed: () {
++                      // FIX: prima non c'era alcun controllo — si poteva
++                      // salvare un piatto senza nome o con un prezzo non
++                      // numerico (silenziosamente diventava 0).
++                      if (!(formKey.currentState?.validate() ?? false)) return;
+                       onSave({
+-                        "nome": nomeController.text,
+-                        "prezzo": double.tryParse(prezzoController.text) ?? 0,
++                        "nome": nomeController.text.trim(),
++                        "prezzo": double.parse(prezzoController.text.trim().replaceAll(',', '.')),
+                         "categoriaId": catId,
+                         "categoriaNome": catNome,
+                         "tipologia": catTipologia, 
+@@ -343,18 +348,27 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
+                 )
+               ],
+             ),
+-            body: ListView(
++            body: Form(
++              key: formKey,
++              child: ListView(
+               padding: const EdgeInsets.all(20),
+               children: [
+-                TextField(
++                TextFormField(
+                     controller: nomeController,
+-                    decoration: const InputDecoration(labelText: "Nome Piatto", border: OutlineInputBorder())
++                    decoration: const InputDecoration(labelText: "Nome Piatto", border: OutlineInputBorder()),
++                    validator: (v) => (v == null || v.trim().isEmpty) ? "Il nome è obbligatorio" : null,
+                 ),
+                 const SizedBox(height: 15),
+-                TextField(
++                TextFormField(
+                     controller: prezzoController,
+                     decoration: const InputDecoration(labelText: "Prezzo Vendita (€)", border: OutlineInputBorder()),
+-                    keyboardType: TextInputType.number
++                    keyboardType: TextInputType.number,
++                    validator: (v) {
++                      final numero = double.tryParse((v ?? '').trim().replaceAll(',', '.'));
++                      if (numero == null) return "Inserisci un prezzo valido";
++                      if (numero <= 0) return "Il prezzo deve essere maggiore di zero";
++                      return null;
++                    },
+                 ),
+                 const SizedBox(height: 20),
+                 StreamBuilder<QuerySnapshot>(
+@@ -376,6 +390,7 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
+                       }).toList(),
+                       onChanged: (v) => setState(() => catId = v ?? ""),
+                       decoration: const InputDecoration(labelText: "Categoria", border: OutlineInputBorder()),
++                      validator: (v) => (v == null || v.isEmpty) ? "Seleziona una categoria" : null,
+                     );
+                   },
+                 ),
+@@ -414,6 +429,7 @@ class _GestioneMenuScreenState extends State<GestioneMenuScreen> {
+                 }),
+                 const SizedBox(height: 50),
+               ],
++              ),
+             ),
+           ),
+         ),
+diff --git a/lib/screens/gestione_prodotti_screen.dart b/lib/screens/gestione_prodotti_screen.dart
+index f27a80d..9c948b2 100644
+--- a/lib/screens/gestione_prodotti_screen.dart
++++ b/lib/screens/gestione_prodotti_screen.dart
+@@ -209,6 +209,7 @@ class _GestioneProdottiScreenState extends State<GestioneProdottiScreen> {
+     final nomeController = TextEditingController(text: prodotto?.nome ?? "");
+     final prezzoController = TextEditingController(text: prodotto != null ? prodotto.prezzoKg.toString() : "");
+     final sogliaController = TextEditingController(text: prodotto != null ? prodotto.sogliaMinima.toString() : "0");
++    final formKey = GlobalKey<FormState>();
+ 
+     String fId = prodotto?.fornitoreId ?? "";
+     String fNome = prodotto?.fornitoreNome ?? "";
+@@ -221,13 +222,16 @@ class _GestioneProdottiScreenState extends State<GestioneProdottiScreen> {
+         builder: (context, setState) => AlertDialog(
+           title: Text(prodotto == null ? "Nuovo Prodotto" : "Modifica Prodotto"),
+           content: SingleChildScrollView(
+-            child: Column(
+-              mainAxisSize: MainAxisSize.min,
+-              children: [
+-                TextField(
+-                  controller: nomeController,
+-                  decoration: const InputDecoration(labelText: "Nome prodotto"),
+-                ),
++            child: Form(
++              key: formKey,
++              child: Column(
++                mainAxisSize: MainAxisSize.min,
++                children: [
++                  TextFormField(
++                    controller: nomeController,
++                    decoration: const InputDecoration(labelText: "Nome prodotto"),
++                    validator: (v) => (v == null || v.trim().isEmpty) ? "Il nome è obbligatorio" : null,
++                  ),
+                 const SizedBox(height: 16),
+                 DropdownButtonFormField<String>(
+                   initialValue: tipologia,
+@@ -249,21 +253,33 @@ class _GestioneProdottiScreenState extends State<GestioneProdottiScreen> {
+                   ],
+                   onChanged: (v) => setState(() => unitaMisura = v ?? "kg"),
+                 ),
+-                const SizedBox(height: 16),
+-                TextField(
+-                  controller: prezzoController,
+-                  decoration: InputDecoration(labelText: "Prezzo al $unitaMisura (€)"),
+-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+-                ),
+-                const SizedBox(height: 16),
+-                TextField(
+-                  controller: sogliaController,
+-                  decoration: InputDecoration(
+-                    labelText: "Soglia minima ($unitaMisura)",
+-                    prefixIcon: const Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 20),
++                  const SizedBox(height: 16),
++                  TextFormField(
++                    controller: prezzoController,
++                    decoration: InputDecoration(labelText: "Prezzo al $unitaMisura (€)"),
++                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
++                    validator: (v) {
++                      final numero = double.tryParse((v ?? '').trim().replaceAll(',', '.'));
++                      if (numero == null) return "Inserisci un prezzo valido";
++                      if (numero <= 0) return "Il prezzo deve essere maggiore di zero";
++                      return null;
++                    },
++                  ),
++                  const SizedBox(height: 16),
++                  TextFormField(
++                    controller: sogliaController,
++                    decoration: InputDecoration(
++                      labelText: "Soglia minima ($unitaMisura)",
++                      prefixIcon: const Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 20),
++                    ),
++                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
++                    validator: (v) {
++                      final numero = double.tryParse((v ?? '').trim().replaceAll(',', '.'));
++                      if (numero == null) return "Inserisci un numero valido";
++                      if (numero < 0) return "La soglia non può essere negativa";
++                      return null;
++                    },
+                   ),
+-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+-                ),
+                 const SizedBox(height: 16),
+                 StreamBuilder<QuerySnapshot>(
+                   stream: fornitoriRef.orderBy("nome").snapshots(),
+@@ -280,25 +296,27 @@ class _GestioneProdottiScreenState extends State<GestioneProdottiScreen> {
+                         );
+                       }).toList(),
+                       onChanged: (v) => setState(() => fId = v ?? ""),
++                      validator: (v) => (v == null || v.isEmpty) ? "Seleziona un fornitore" : null,
+                     );
+                   },
+                 ),
+-              ],
++                ],
++              ),
+             ),
+           ),
+           actions: [
+             TextButton(onPressed: () => Navigator.pop(context), child: const Text("Annulla")),
+             ElevatedButton(
+               onPressed: () {
+-                if (nomeController.text.isNotEmpty && fId.isNotEmpty) {
++                if (formKey.currentState!.validate()) {
+                   final data = {
+-                    "nome": nomeController.text,
++                    "nome": nomeController.text.trim(),
+                     "fornitoreId": fId,
+                     "fornitoreNome": fNome,
+-                    "prezzoKg": double.tryParse(prezzoController.text.replaceAll(',', '.')) ?? 0,
++                    "prezzoKg": double.parse(prezzoController.text.trim().replaceAll(',', '.')),
+                     "unitaMisura": unitaMisura,
+                     "tipologia": tipologia,
+-                    "sogliaMinima": double.tryParse(sogliaController.text.replaceAll(',', '.')) ?? 0,
++                    "sogliaMinima": double.parse(sogliaController.text.trim().replaceAll(',', '.')),
+                   };
+                   if (prodotto == null) {
+                     prodottiRef.add(data);
+diff --git a/lib/screens/gestione_tavoli_screen.dart b/lib/screens/gestione_tavoli_screen.dart
+index 29db891..aa94f66 100644
+--- a/lib/screens/gestione_tavoli_screen.dart
++++ b/lib/screens/gestione_tavoli_screen.dart
+@@ -155,17 +155,28 @@ class _GestioneTavoliScreenState extends State<GestioneTavoliScreen> {
+ 
+   void _dialogTavolo(BuildContext context, {QueryDocumentSnapshot? tavolo}) {
+     final controller = TextEditingController(text: (tavolo?.data() as Map?)?["nome"] as String? ?? "");
++    final formKey = GlobalKey<FormState>();
+     showDialog<void>(
+       context: context,
+       builder: (context) => AlertDialog(
+         title: Text(tavolo == null ? "Aggiungi Tavolo" : "Modifica Tavolo"),
+-        content: TextField(controller: controller, decoration: const InputDecoration(labelText: "Nome/Numero Tavolo"), keyboardType: TextInputType.text),
++        content: Form(
++          key: formKey,
++          child: TextFormField(
++            controller: controller,
++            decoration: const InputDecoration(labelText: "Nome/Numero Tavolo"),
++            keyboardType: TextInputType.text,
++            validator: (v) => (v == null || v.trim().isEmpty) ? "Il nome/numero è obbligatorio" : null,
++          ),
++        ),
+         actions: [
+           TextButton(onPressed: () => Navigator.pop(context), child: const Text("Annulla")),
+           ElevatedButton(
+             onPressed: () async {
++              // FIX: prima un nome vuoto faceva solo tornare la funzione,
++              // il pulsante "Salva" sembrava non rispondere.
++              if (!(formKey.currentState?.validate() ?? false)) return;
+               final nuovoNome = controller.text.trim();
+-              if (nuovoNome.isEmpty) return;
+               if (tavolo == null) {
+                 tavoliRef.add({"nome": nuovoNome, "ordine": tavoli.length});
+               } else {
+diff --git a/pubspec.yaml b/pubspec.yaml
+index 3e7cb68..26491a7 100644
+--- a/pubspec.yaml
++++ b/pubspec.yaml
+@@ -31,6 +31,7 @@ dependencies:
+   firebase_core: ^4.0.0
+   firebase_auth: ^6.0.1
+   cloud_firestore: ^6.0.0
++  google_fonts: ^6.2.1
+   fl_chart: ^1.1.1
+   shared_preferences: ^2.2.2
+   pdf: ^3.10.8
+diff --git a/NewSherwoodPub/test/app_theme_test.dart b/test/app_theme_test.dart
+new file mode 100644
+index 0000000..9020944
+--- /dev/null
++++ b/test/app_theme_test.dart
+@@ -0,0 +1,24 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:sherwood_flutter/core/app_theme.dart';
++
++void main() {
++  test('AppTheme.light() produce un ThemeData Material 3 valido', () {
++    final tema = AppTheme.light();
++    expect(tema.useMaterial3, isTrue);
++    expect(tema.colorScheme.brightness, Brightness.light);
++    expect(tema.colorScheme.secondary, AppTheme.brandBrown);
++  });
++
++  test('AppTheme.dark() produce un ThemeData Material 3 valido', () {
++    final tema = AppTheme.dark();
++    expect(tema.useMaterial3, isTrue);
++    expect(tema.colorScheme.brightness, Brightness.dark);
++    expect(tema.colorScheme.secondary, AppTheme.brandBrown);
++  });
++
++  test('brandGreen e brandBrown corrispondono ai colori estratti dal logo', () {
++    expect(AppTheme.brandGreen, const Color(0xFF0F4003));
++    expect(AppTheme.brandBrown, const Color(0xFF804823));
++  });
++}
+diff --git a/NewSherwoodPub/test/empty_state_test.dart b/test/empty_state_test.dart
+new file mode 100644
+index 0000000..f270354
+--- /dev/null
++++ b/test/empty_state_test.dart
+@@ -0,0 +1,38 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:sherwood_flutter/widgets/empty_state.dart';
++
++void main() {
++  testWidgets('EmptyState mostra l\'icona e il messaggio passati', (tester) async {
++    await tester.pumpWidget(
++      const MaterialApp(
++        home: Scaffold(
++          body: EmptyState(icona: Icons.inventory_2_outlined, messaggio: "Nessun prodotto trovato"),
++        ),
++      ),
++    );
++
++    expect(find.byIcon(Icons.inventory_2_outlined), findsOneWidget);
++    expect(find.text("Nessun prodotto trovato"), findsOneWidget);
++  });
++
++  testWidgets('EmptyState non lancia errori di layout dentro un ListView', (tester) async {
++    // Nei call site reali questo widget viene restituito come singolo
++    // "item" da una ListView/builder — un contesto ad altezza non
++    // vincolata. Verifica che non generi un layout exception lì dentro.
++    await tester.pumpWidget(
++      const MaterialApp(
++        home: Scaffold(
++          body: ListView(
++            children: [
++              EmptyState(icona: Icons.search_off, messaggio: "Nessun risultato"),
++            ],
++          ),
++        ),
++      ),
++    );
++
++    expect(tester.takeException(), isNull);
++    expect(find.text("Nessun risultato"), findsOneWidget);
++  });
++}
+diff --git a/NewSherwoodPub/test/login_screen_test.dart b/test/login_screen_test.dart
+new file mode 100644
+index 0000000..5618247
+--- /dev/null
++++ b/test/login_screen_test.dart
+@@ -0,0 +1,49 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:sherwood_flutter/screens/login_screen.dart';
++
++// Questi test coprono solo ciò che NON tocca Firebase: il metodo build()
++// di LoginScreen non chiama FirebaseAuth/Firestore (lo fa solo login(),
++// al tap del bottone, e solo se i campi non sono vuoti) — quindi si può
++// testare il rendering e la validazione locale senza inizializzare
++// Firebase o usare pacchetti di mock. Testare il login vero e proprio
++// (credenziali valide/non valide) richiederebbe firebase_auth_mocks o
++// l'emulatore: non l'ho aggiunto qui per non introdurre una dipendenza
++// che non posso verificare in questo ambiente.
++
++void main() {
++  testWidgets('LoginScreen mostra logo, campi email/password e bottone Accedi', (tester) async {
++    await tester.pumpWidget(const MaterialApp(home: LoginScreen()));
++    await tester.pump();
++
++    expect(find.byType(TextField), findsNWidgets(2));
++    expect(find.text('Accedi'), findsOneWidget);
++    expect(find.byIcon(Icons.email_outlined), findsOneWidget);
++    expect(find.byIcon(Icons.lock_outline), findsOneWidget);
++  });
++
++  testWidgets('il toggle mostra/nasconde password cambia icona e obscureText', (tester) async {
++    await tester.pumpWidget(const MaterialApp(home: LoginScreen()));
++    await tester.pump();
++
++    expect(find.byIcon(Icons.visibility_outlined), findsOneWidget);
++
++    await tester.tap(find.byIcon(Icons.visibility_outlined));
++    await tester.pump();
++
++    expect(find.byIcon(Icons.visibility_off_outlined), findsOneWidget);
++    expect(find.byIcon(Icons.visibility_outlined), findsNothing);
++  });
++
++  testWidgets('con campi vuoti, "Accedi" mostra un avviso e non tenta il login', (tester) async {
++    await tester.pumpWidget(const MaterialApp(home: LoginScreen()));
++    await tester.pump();
++
++    await tester.tap(find.text('Accedi'));
++    await tester.pump();
++
++    // Se questo test passa senza eccezioni, conferma che il codice esce
++    // PRIMA di toccare FirebaseAuth quando i campi sono vuoti.
++    expect(find.text('Inserisci email e password'), findsOneWidget);
++  });
++}

@@ -57,6 +57,27 @@ class OrderService {
     return rimosso;
   }
 
+  // --- SPOSTA ORDINE TRA TAVOLI ---
+  static Future<void> spostaOrdine(String oldTavolo, String newTavolo) async {
+    final oldRef = FirebaseFirestore.instance.collection(AppConstants.colOrdini).doc(oldTavolo);
+    final newRef = FirebaseFirestore.instance.collection(AppConstants.colOrdini).doc(newTavolo);
+
+    final snapshot = await oldRef.get();
+    if (!snapshot.exists) return;
+
+    final data = snapshot.data();
+    if (data == null) return;
+
+    final batch = FirebaseFirestore.instance.batch();
+    
+    // Copia l'ordine al nuovo tavolo
+    batch.set(newRef, data);
+    // Elimina dal vecchio
+    batch.delete(oldRef);
+    
+    await batch.commit();
+  }
+
   static List<OrderItem> raggruppaPerNome(List<OrderItem> items) {
     final Map<String, OrderItem> grouped = {};
 

@@ -38,24 +38,27 @@ class _GestioneAcquistiScreenState extends State<GestioneAcquistiScreen> {
             return const EmptyState(icona: Icons.shopping_cart_outlined, messaggio: "Nessun acquisto in archivio");
           }
 
-          return ListView.builder(
-            padding: const EdgeInsets.all(12),
+          return ListView.separated(
+            padding: const EdgeInsets.all(16),
             itemCount: acquisti.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 8),
             itemBuilder: (context, index) {
               final a = acquisti[index];
 
               return Card(
                 elevation: 2,
-                margin: const EdgeInsets.only(bottom: 12),
+                margin: EdgeInsets.zero,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppConstants.borderRadius)),
                 child: ExpansionTile(
+                  shape: const RoundedRectangleBorder(side: BorderSide.none),
+                  collapsedShape: const RoundedRectangleBorder(side: BorderSide.none),
                   title: Text(
                     a.fornitoreNome,
-                    style: const TextStyle(fontWeight: FontWeight.bold),
+                    style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                   subtitle: Text(
                     "${a.data != null ? DateFormat('dd/MM/yyyy').format(a.data!) : 'N/A'} - ${_valuta.format(a.totale)}",
-                    style: TextStyle(color: Colors.green[700], fontWeight: FontWeight.w600),
+                    style: TextStyle(color: Colors.green[700], fontWeight: FontWeight.w500, fontSize: 13),
                   ),
                   children: [
                     Padding(
@@ -353,6 +356,7 @@ class _DialogSelettoreProdottoState extends State<_DialogSelettoreProdotto> {
   String searchQuery = "";
   Prodotto? selectedProdotto;
   final TextEditingController qtaController = TextEditingController();
+  final _formKey = GlobalKey<FormState>();
 
   @override
   Widget build(BuildContext context) {
@@ -360,7 +364,9 @@ class _DialogSelettoreProdottoState extends State<_DialogSelettoreProdotto> {
       title: const Text("Seleziona Prodotto"),
       content: SizedBox(
         width: 500,
-        child: Column(
+        child: Form(
+          key: _formKey,
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
@@ -412,24 +418,33 @@ class _DialogSelettoreProdottoState extends State<_DialogSelettoreProdotto> {
             ),
             if (selectedProdotto != null) ...[
               const Divider(height: 30),
-              TextField(
+              TextFormField(
                 controller: qtaController,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: InputDecoration(
                   labelText: "Quantità ricevuta (${selectedProdotto!.unitaMisura})",
                   border: const OutlineInputBorder(),
                 ),
+                validator: (v) {
+                  final numero = double.tryParse((v ?? '').trim().replaceAll(',', '.'));
+                  if (numero == null) return "Inserisci una quantità valida";
+                  if (numero <= 0) return "La quantità deve essere maggiore di zero";
+                  return null;
+                },
               ),
             ]
           ],
+          ),
         ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text("CHIUDI")),
         ElevatedButton(
           onPressed: (selectedProdotto == null) ? null : () {
-            final double qta = double.tryParse(qtaController.text.replaceAll(',', '.')) ?? 0;
-            if (qta <= 0) return;
+            // FIX: prima una quantità non valida faceva solo tornare la
+            // funzione — il pulsante "AGGIUNGI" sembrava non rispondere.
+            if (!(_formKey.currentState?.validate() ?? false)) return;
+            final double qta = double.parse(qtaController.text.trim().replaceAll(',', '.'));
 
             Navigator.pop(context, AcquistoItem(
               nome: selectedProdotto!.nome,

@@ -49,7 +49,10 @@ class _GestioneTavoliScreenState extends State<GestioneTavoliScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text("Sherwood Pub - Tavoli")),
+      appBar: AppBar(
+        title: const Text("Gestione Tavoli", style: TextStyle(fontWeight: FontWeight.bold)),
+        centerTitle: true,
+      ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : ReorderableListView.builder(
@@ -128,7 +131,7 @@ class _GestioneTavoliScreenState extends State<GestioneTavoliScreen> {
             );
           },
         ),
-        title: Text("Tavolo $nome", style: const TextStyle(fontWeight: FontWeight.bold)),
+        title: Text("Tavolo $nome", style: const TextStyle(fontWeight: FontWeight.w600)),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -155,17 +158,28 @@ class _GestioneTavoliScreenState extends State<GestioneTavoliScreen> {
 
   void _dialogTavolo(BuildContext context, {QueryDocumentSnapshot? tavolo}) {
     final controller = TextEditingController(text: (tavolo?.data() as Map?)?["nome"] as String? ?? "");
+    final formKey = GlobalKey<FormState>();
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(tavolo == null ? "Aggiungi Tavolo" : "Modifica Tavolo"),
-        content: TextField(controller: controller, decoration: const InputDecoration(labelText: "Nome/Numero Tavolo"), keyboardType: TextInputType.text),
+        content: Form(
+          key: formKey,
+          child: TextFormField(
+            controller: controller,
+            decoration: const InputDecoration(labelText: "Nome/Numero Tavolo"),
+            keyboardType: TextInputType.text,
+            validator: (v) => (v == null || v.trim().isEmpty) ? "Il nome/numero è obbligatorio" : null,
+          ),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text("Annulla")),
           ElevatedButton(
             onPressed: () async {
+              // FIX: prima un nome vuoto faceva solo tornare la funzione,
+              // il pulsante "Salva" sembrava non rispondere.
+              if (!(formKey.currentState?.validate() ?? false)) return;
               final nuovoNome = controller.text.trim();
-              if (nuovoNome.isEmpty) return;
               if (tavolo == null) {
                 tavoliRef.add({"nome": nuovoNome, "ordine": tavoli.length});
               } else {

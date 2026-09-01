@@ -71,8 +71,14 @@ class _OrdiniScreenState extends State<OrdiniScreen> {
                 : null,
             actions: [
               if (haPiatti) ...[
-                if (!mostraMenu)
+                if (!mostraMenu) ...[
+                  IconButton(
+                    icon: const Icon(Icons.move_up, color: Colors.orange), 
+                    tooltip: "Sposta tavolo",
+                    onPressed: () => _mostraDialogSpostaTavolo(context),
+                  ),
                   IconButton(icon: const Icon(Icons.add_circle_outline, color: Colors.blueAccent, size: 28), onPressed: () => setState(() => _aggiuntaInCorso = true)),
+                ],
                 IconButton(icon: const Icon(Icons.receipt_long), onPressed: () => _confermaChiusuraConto(context, ordine!, ordineRef)),
               ]
             ],
@@ -80,6 +86,76 @@ class _OrdiniScreenState extends State<OrdiniScreen> {
           body: SafeArea(child: mostraMenu ? _buildVistaCategorie(categorieRef) : _buildVistaRiepilogo(ordine!, ordineRef)),
         );
       },
+    );
+  }
+
+  void _mostraDialogSpostaTavolo(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => StreamBuilder<QuerySnapshot>(
+        stream: FirebaseFirestore.instance.collection(AppConstants.colTavoli).snapshots(),
+        builder: (context, snapTavoli) {
+          if (!snapTavoli.hasData) return const Center(child: CircularProgressIndicator());
+          
+          return StreamBuilder<QuerySnapshot>(
+            stream: FirebaseFirestore.instance.collection(AppConstants.colOrdini).snapshots(),
+            builder: (context, snapOrdini) {
+              final occupati = snapOrdini.data?.docs.map((d) => d.id).toSet() ?? {};
+              
+              final liberi = snapTavoli.data!.docs
+                  .where((d) => !occupati.contains(d["nome"]))
+                  .map((d) => d["nome"] as String)
+                  .toList()..sort();
+
+              return AlertDialog(
+                title: const Text("Sposta Ordine"),
+                content: SizedBox(
+                  width: double.maxFinite,
+                  child: liberi.isEmpty 
+                    ? const Text("Nessun tavolo libero disponibile.")
+                    : ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: liberi.length,
+                        itemBuilder: (context, index) {
+                          return ListTile(
+                            leading: const Icon(Icons.table_bar, color: Colors.green),
+                            title: Text("Tavolo ${liberi[index]}"),
+                            onTap: () async {
+                              final confirm = await showDialog<bool>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  title: const Text("Conferma"),
+                                  content: Text("Spostare l'ordine al tavolo ${liberi[index]}?"),
+                                  actions: [
+                                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text("NO")),
+                                    TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text("SÌ")),
+                                  ],
+                                ),
+                              );
+
+                              if (confirm == true) {
+                                await OrderService.spostaOrdine(widget.tavoloNumero, liberi[index]);
+                                if (context.mounted) {
+                                  Navigator.pop(context); 
+                                  Navigator.pop(context); 
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text("Ordine spostato al tavolo ${liberi[index]}"))
+                                  );
+                                }
+                              }
+                            },
+                          );
+                        },
+                      ),
+                ),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(context), child: const Text("CHIUDI")),
+                ],
+              );
+            },
+          );
+        },
+      ),
     );
   }
 
@@ -216,23 +292,65 @@ class _OrdiniScreenState extends State<OrdiniScreen> {
             },
           ),
         ),
-        _buildBottomActionInvia(ordine.items, ordineRef, groupedBatches.containsKey("DA_INVIARE")),
+        _buildBottomActions(ordine, ordineRef, groupedBatches.containsKey("DA_INVIARE")),
       ],
     );
   }
 
-  Widget _buildBottomActionInvia(List<OrderItem> items, DocumentReference ordineRef, bool haNuovi) {
+  Widget _buildBottomActions(Ordine ordine, DocumentReference ordineRef, bool haNuovi) {
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      child: ElevatedButton.icon(
-        style: ElevatedButton.styleFrom(
-            backgroundColor: haNuovi ? Colors.green : Colors.grey,
-            minimumSize: const Size(double.infinity, 55)
-        ),
-        icon: const Icon(Icons.restaurant_menu, color: Colors.white),
-        label: Text(haNuovi ? "INVIA IN CUCINA" : "TUTTO INVIATO",
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        onPressed: !haNuovi ? null : () => _mostraPopupStampaComanda(items, ordineRef),
+      decoration: BoxDecoration(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        boxShadow: [
+          BoxShadow(color: Colors.black.withValues(alpha: 0.1), blurRadius: 4, offset: const Offset(0, -2))
+        ]
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.blueAccent,
+                    minimumSize: const Size(0, 50),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: const Icon(Icons.add_circle_outline, color: Colors.white),
+                  label: const Text("AGGIUNGI", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                  onPressed: () => setState(() => _aggiuntaInCorso = true),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.purple,
+                    minimumSize: const Size(0, 50),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: const Icon(Icons.receipt_long, color: Colors.white),
+                  label: const Text("CONTO", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                  onPressed: () => _confermaChiusuraConto(context, ordine, ordineRef),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: haNuovi ? Colors.green : Colors.grey,
+                minimumSize: const Size(double.infinity, 55),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            icon: const Icon(Icons.restaurant_menu, color: Colors.white),
+            label: Text(haNuovi ? "INVIA IN CUCINA" : "TUTTO INVIATO",
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+            onPressed: !haNuovi ? null : () => _mostraPopupStampaComanda(ordine.items, ordineRef),
+          ),
+        ],
       ),
     );
   }

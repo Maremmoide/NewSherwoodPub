@@ -36,7 +36,8 @@ class _GestioneFornitoriScreenState extends State<GestioneFornitoriScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text("Gestione Fornitori"),
+        title: const Text("Gestione Fornitori", style: TextStyle(fontWeight: FontWeight.bold)),
+        centerTitle: true,
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(kToolbarHeight - 8),
           child: Padding(
@@ -84,9 +85,10 @@ class _GestioneFornitoriScreenState extends State<GestioneFornitoriScreen> {
               return const EmptyState(icona: Icons.local_shipping_outlined, messaggio: "Nessun fornitore trovato");
             }
 
-            return ListView.builder(
-              padding: const EdgeInsets.only(bottom: 96, top: 8),
+            return ListView.separated(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
               itemCount: fornitoriFiltrati.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 8),
               itemBuilder: (context, index) {
                 final f = fornitoriFiltrati[index];
                 final data = f.data() as Map<String, dynamic>;
@@ -95,28 +97,42 @@ class _GestioneFornitoriScreenState extends State<GestioneFornitoriScreen> {
                 final email = data['email'] as String? ?? '';
                 final indirizzo = data['indirizzo'] as String? ?? '';
 
-                return ListTile(
-                  title: Text(nome),
-                  subtitle: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (telefono.isNotEmpty) Text("Tel: $telefono"),
-                      if (email.isNotEmpty) Text("Email: $email"),
-                      if (indirizzo.isNotEmpty) Text("Indirizzo: $indirizzo"),
-                    ],
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.edit),
-                        onPressed: () => _showFornitoreDialog(context, fornitoriRef, fornitore: f),
+                final scheme = Theme.of(context).colorScheme;
+
+                return Card(
+                  margin: EdgeInsets.zero,
+                  child: ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    leading: CircleAvatar(
+                      backgroundColor: scheme.primaryContainer,
+                      foregroundColor: scheme.onPrimaryContainer,
+                      child: const Icon(Icons.local_shipping_outlined),
+                    ),
+                    title: Text(nome, style: const TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (telefono.isNotEmpty) Text("Tel: $telefono"),
+                          if (email.isNotEmpty) Text("Email: $email"),
+                          if (indirizzo.isNotEmpty) Text("Indirizzo: $indirizzo"),
+                        ],
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.delete, color: Colors.red),
-                        onPressed: () => _confermaElimina(context, fornitoriRef, f.id),
-                      ),
-                    ],
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.edit_outlined),
+                          onPressed: () => _showFornitoreDialog(context, fornitoriRef, fornitore: f),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline, color: Colors.red),
+                          onPressed: () => _confermaElimina(context, fornitoriRef, f.id),
+                        ),
+                      ],
+                    ),
                   ),
                 );
               },

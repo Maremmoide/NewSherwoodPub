@@ -74,7 +74,8 @@ class _GestioneMagazzinoScreenState extends State<GestioneMagazzinoScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text("Stato Scorte Magazzino"),
+        title: const Text("Scorte Magazzino", style: TextStyle(fontWeight: FontWeight.bold)),
+        centerTitle: true,
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(110),
           child: Column(
@@ -174,7 +175,7 @@ class _GestioneMagazzinoScreenState extends State<GestioneMagazzinoScreen> {
                   title: Text(
                       (data["nome"] as String?) ?? "Senza nome",
                       style: TextStyle(
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w600,
                         // Se non disponibile, rendiamo il testo chiaro per contrasto col grigio scuro
                         color: nonDisponibile ? Colors.white : null,
                       )

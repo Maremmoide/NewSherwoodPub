@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 /// Sistema di temi centralizzato dell'app, basato sui colori REALI del brand
 /// Sherwood Pub — estratti per frequenza pixel da assets/icon/app_icon.png e
@@ -36,15 +37,31 @@ class AppTheme {
       );
 
   static ThemeData _base(ColorScheme scheme) {
+    // Oswald (Google Fonts) solo sui testi "grandi" — titoli, intestazioni,
+    // numeri in evidenza — per richiamare il carattere bold/condensato del
+    // wordmark del logo. Testo di corpo/etichette resta sul font di sistema:
+    // un'intera app in maiuscolo condensato rallenterebbe la lettura veloce
+    // di chi lavora al banco.
+    final TextTheme testoBase = ThemeData(brightness: scheme.brightness).textTheme;
+    final TextTheme testoConBrand = testoBase.copyWith(
+      displayLarge: GoogleFonts.oswald(textStyle: testoBase.displayLarge, fontWeight: FontWeight.w600),
+      displayMedium: GoogleFonts.oswald(textStyle: testoBase.displayMedium, fontWeight: FontWeight.w600),
+      headlineLarge: GoogleFonts.oswald(textStyle: testoBase.headlineLarge, fontWeight: FontWeight.w600),
+      headlineMedium: GoogleFonts.oswald(textStyle: testoBase.headlineMedium, fontWeight: FontWeight.w600),
+      titleLarge: GoogleFonts.oswald(textStyle: testoBase.titleLarge, fontWeight: FontWeight.w500),
+    );
+
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
+      textTheme: testoConBrand,
       scaffoldBackgroundColor: scheme.surface,
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
         backgroundColor: brandGreen,
         foregroundColor: Colors.white,
         centerTitle: true,
         elevation: 0,
+        titleTextStyle: GoogleFonts.oswald(fontSize: 20, fontWeight: FontWeight.w600, color: Colors.white),
       ),
       cardTheme: CardThemeData(
         elevation: 1,

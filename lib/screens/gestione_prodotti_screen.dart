@@ -40,7 +40,8 @@ class _GestioneProdottiScreenState extends State<GestioneProdottiScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text("Gestione Prodotti"),
+        title: const Text("Gestione Prodotti Scorte", style: TextStyle(fontWeight: FontWeight.bold)),
+        centerTitle: true,
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(110), 
           child: Column(
@@ -137,40 +138,49 @@ class _GestioneProdottiScreenState extends State<GestioneProdottiScreen> {
             return const EmptyState(icona: Icons.search_off, messaggio: "Nessun prodotto corrisponde ai filtri");
           }
 
-          return ListView.builder(
-            padding: const EdgeInsets.only(bottom: 80),
+          return ListView.separated(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 80),
             itemCount: prodottiFiltrati.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 8),
             itemBuilder: (context, index) {
               final p = prodottiFiltrati[index];
-              final Color avatarColor = p.tipologia == "food" ? Colors.orange.shade100 : Colors.blue.shade100;
-              final Color iconColor = p.tipologia == "food" ? Colors.orange : Colors.blue;
+              final scheme = Theme.of(context).colorScheme;
+              final Color avatarColor = p.tipologia == "food" ? scheme.primaryContainer : scheme.secondaryContainer;
+              final Color iconColor = p.tipologia == "food" ? scheme.onPrimaryContainer : scheme.onSecondaryContainer;
 
-              return ListTile(
-                leading: CircleAvatar(
-                  backgroundColor: avatarColor,
-                  child: Icon(
-                    p.tipologia == "food" ? Icons.restaurant : Icons.local_bar,
-                    color: iconColor,
+              return Card(
+                margin: EdgeInsets.zero,
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  leading: CircleAvatar(
+                    backgroundColor: avatarColor,
+                    foregroundColor: iconColor,
+                    child: Icon(
+                      p.tipologia == "food" ? Icons.restaurant : Icons.local_bar,
+                    ),
                   ),
-                ),
-                title: Text(p.nome, style: const TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text(
-                    "Fornitore: ${p.fornitoreNome}\nPrezzo: €${p.prezzoKg.toStringAsFixed(2)} / ${p.unitaMisura}\n"
-                    "Soglia riordino: ${p.sogliaMinima} ${p.unitaMisura}"
-                ),
-                isThreeLine: true,
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.edit),
-                      onPressed: () => _showDialogProdotto(context, prodottiRef, fornitoriRef, prodotto: p),
+                  title: Text(p.nome, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                        "Fornitore: ${p.fornitoreNome}\nPrezzo: €${p.prezzoKg.toStringAsFixed(2)} / ${p.unitaMisura}\n"
+                        "Soglia riordino: ${p.sogliaMinima} ${p.unitaMisura}"
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.delete, color: Colors.red),
-                      onPressed: () => _confermaEliminazione(p),
-                    ),
-                  ],
+                  ),
+                  isThreeLine: true,
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.edit_outlined),
+                        onPressed: () => _showDialogProdotto(context, prodottiRef, fornitoriRef, prodotto: p),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline, color: Colors.red),
+                        onPressed: () => _confermaEliminazione(p),
+                      ),
+                    ],
+                  ),
                 ),
               );
             },
@@ -209,6 +219,7 @@ class _GestioneProdottiScreenState extends State<GestioneProdottiScreen> {
     final nomeController = TextEditingController(text: prodotto?.nome ?? "");
     final prezzoController = TextEditingController(text: prodotto != null ? prodotto.prezzoKg.toString() : "");
     final sogliaController = TextEditingController(text: prodotto != null ? prodotto.sogliaMinima.toString() : "0");
+    final formKey = GlobalKey<FormState>();
 
     String fId = prodotto?.fornitoreId ?? "";
     String fNome = prodotto?.fornitoreNome ?? "";
@@ -221,13 +232,16 @@ class _GestioneProdottiScreenState extends State<GestioneProdottiScreen> {
         builder: (context, setState) => AlertDialog(
           title: Text(prodotto == null ? "Nuovo Prodotto" : "Modifica Prodotto"),
           content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nomeController,
-                  decoration: const InputDecoration(labelText: "Nome prodotto"),
-                ),
+            child: Form(
+              key: formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: nomeController,
+                    decoration: const InputDecoration(labelText: "Nome prodotto"),
+                    validator: (v) => (v == null || v.trim().isEmpty) ? "Il nome è obbligatorio" : null,
+                  ),
                 const SizedBox(height: 16),
                 DropdownButtonFormField<String>(
                   initialValue: tipologia,
@@ -249,21 +263,33 @@ class _GestioneProdottiScreenState extends State<GestioneProdottiScreen> {
                   ],
                   onChanged: (v) => setState(() => unitaMisura = v ?? "kg"),
                 ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: prezzoController,
-                  decoration: InputDecoration(labelText: "Prezzo al $unitaMisura (€)"),
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: sogliaController,
-                  decoration: InputDecoration(
-                    labelText: "Soglia minima ($unitaMisura)",
-                    prefixIcon: const Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 20),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: prezzoController,
+                    decoration: InputDecoration(labelText: "Prezzo al $unitaMisura (€)"),
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    validator: (v) {
+                      final numero = double.tryParse((v ?? '').trim().replaceAll(',', '.'));
+                      if (numero == null) return "Inserisci un prezzo valido";
+                      if (numero <= 0) return "Il prezzo deve essere maggiore di zero";
+                      return null;
+                    },
                   ),
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: sogliaController,
+                    decoration: InputDecoration(
+                      labelText: "Soglia minima ($unitaMisura)",
+                      prefixIcon: const Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 20),
+                    ),
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    validator: (v) {
+                      final numero = double.tryParse((v ?? '').trim().replaceAll(',', '.'));
+                      if (numero == null) return "Inserisci un numero valido";
+                      if (numero < 0) return "La soglia non può essere negativa";
+                      return null;
+                    },
+                  ),
                 const SizedBox(height: 16),
                 StreamBuilder<QuerySnapshot>(
                   stream: fornitoriRef.orderBy("nome").snapshots(),
@@ -280,25 +306,27 @@ class _GestioneProdottiScreenState extends State<GestioneProdottiScreen> {
                         );
                       }).toList(),
                       onChanged: (v) => setState(() => fId = v ?? ""),
+                      validator: (v) => (v == null || v.isEmpty) ? "Seleziona un fornitore" : null,
                     );
                   },
                 ),
-              ],
+                ],
+              ),
             ),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(context), child: const Text("Annulla")),
             ElevatedButton(
               onPressed: () {
-                if (nomeController.text.isNotEmpty && fId.isNotEmpty) {
+                if (formKey.currentState!.validate()) {
                   final data = {
-                    "nome": nomeController.text,
+                    "nome": nomeController.text.trim(),
                     "fornitoreId": fId,
                     "fornitoreNome": fNome,
-                    "prezzoKg": double.tryParse(prezzoController.text.replaceAll(',', '.')) ?? 0,
+                    "prezzoKg": double.parse(prezzoController.text.trim().replaceAll(',', '.')),
                     "unitaMisura": unitaMisura,
                     "tipologia": tipologia,
-                    "sogliaMinima": double.tryParse(sogliaController.text.replaceAll(',', '.')) ?? 0,
+                    "sogliaMinima": double.parse(sogliaController.text.trim().replaceAll(',', '.')),
                   };
                   if (prodotto == null) {
                     prodottiRef.add(data);
